@@ -20,7 +20,7 @@ from .model import (
 )
 from .params import GenParams
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 
 def _feature_to_dict(f: Feature) -> dict[str, Any]:
@@ -31,6 +31,7 @@ def _feature_to_dict(f: Feature) -> dict[str, Any]:
         "public_text": f.public_text,
         "private_text": f.private_text,
         "revealed": f.revealed,
+        "bubble": f.bubble,
     }
 
 
@@ -43,7 +44,8 @@ def world_to_dict(world: World) -> dict[str, Any]:
         "format_version": FORMAT_VERSION,
         "width": world.width,
         "height": world.height,
-        "cluster_radius": world.cluster_radius,
+        "layer_radii": list(world.layer_radii),
+        "wrap": world.wrap,
         "play_scale_miles": world.play_scale_miles,
         "epoch": world.epoch,
         "epoch_seed": world.epoch_seed,
@@ -64,10 +66,11 @@ def world_to_dict(world: World) -> dict[str, Any]:
             {"id": b.id, "name": b.name, "hexes": sorted(h.key() for h in b.hexes)}
             for b in world.bubbles.values()
         ],
-        "regions": {
-            h.key(): {"name": r.name, "public_notes": r.public_notes, "private_notes": r.private_notes}
-            for h, r in world.regions.items()
-        },
+        "regions": [
+            {"level": level, "hex": h.key(), "name": r.name, "public_notes": r.public_notes,
+             "private_notes": r.private_notes}
+            for (level, h), r in sorted(world.regions.items())
+        ],
         "displaced": [
             {"feature": _feature_to_dict(d.feature), "from_hex": d.from_hex.key(), "epoch": d.epoch}
             for d in world.displaced
@@ -79,7 +82,19 @@ def world_to_dict(world: World) -> dict[str, Any]:
     }
 
 
+def _upgrade(data: dict[str, Any]) -> dict[str, Any]:
+    """Bring older save files up to the current format."""
+    if data.get("format_version") == 1:
+        data = dict(data)
+        data["layer_radii"] = [data.pop("cluster_radius", 3), 2]
+        data["wrap"] = False
+        data["regions"] = [{"level": 1, "hex": k, **r} for k, r in data.get("regions", {}).items()]
+        data["format_version"] = 2
+    return data
+
+
 def world_from_dict(data: dict[str, Any]) -> World:
+    data = _upgrade(data)
     version = data.get("format_version")
     if version != FORMAT_VERSION:
         raise ValueError(f"unsupported world format version: {version}")
@@ -104,12 +119,17 @@ def world_from_dict(data: dict[str, Any]) -> World:
         cells=cells,
         rift={Hex.parse(h) for h in data.get("rift", [])},
         gen_params=GenParams.from_dict(data.get("gen_params", {})),
-        cluster_radius=data.get("cluster_radius", 3),
+        layer_radii=list(data.get("layer_radii", [3, 2])),
+        wrap=data.get("wrap", False),
         play_scale_miles=data.get("play_scale_miles", 6.0),
         epoch=data.get("epoch", 0),
         epoch_seed=data.get("epoch_seed", 0),
         bubbles=bubbles,
-        regions={Hex.parse(k): RegionInfo(**r) for k, r in data.get("regions", {}).items()},
+        regions={
+            (r["level"], Hex.parse(r["hex"])): RegionInfo(r.get("name", ""), r.get("public_notes", ""),
+                                                          r.get("private_notes", ""))
+            for r in data.get("regions", [])
+        },
         displaced=[
             DisplacedFeature(_feature_from_dict(d["feature"]), Hex.parse(d["from_hex"]), d["epoch"])
             for d in data.get("displaced", [])

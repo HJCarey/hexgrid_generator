@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from .biomes import BiomeSet
-from .hexmath import Hex
+from .hexmath import Grid, Hex
 from .params import GenParams
 
 
@@ -32,6 +32,10 @@ class Feature:
     public_text: str = ""
     private_text: str = ""
     revealed: bool = False
+    # A personal protective bubble (e.g. a settlement's ward). Bubbled features
+    # stay in their hex through storms, even though the terrain around them
+    # (the hex's biome) is reshuffled.
+    bubble: bool = False
     id: str = field(default_factory=new_id)
 
 
@@ -55,7 +59,7 @@ class Bubble:
 
 @dataclass
 class RegionInfo:
-    """GM-authored info attached to a world-layer (super-hex) cell."""
+    """GM-authored info attached to a region or continent (a layer-above-play hex)."""
 
     name: str = ""
     public_notes: str = ""
@@ -88,14 +92,26 @@ class World:
     cells: dict[Hex, HexCell]
     rift: set[Hex] = field(default_factory=set)
     gen_params: GenParams = field(default_factory=GenParams)
-    cluster_radius: int = 3
+    # Cluster radius of each layer above the play layer: [regions, continents].
+    layer_radii: list[int] = field(default_factory=lambda: [3, 2])
+    # Wrap east-west like a globe.
+    wrap: bool = False
     play_scale_miles: float = 6.0
     epoch: int = 0
     epoch_seed: int = 0
     bubbles: dict[str, Bubble] = field(default_factory=dict)
-    regions: dict[Hex, RegionInfo] = field(default_factory=dict)
+    # Names/notes for layer cells, keyed by (level, hex). Level 1 = region, 2 = continent.
+    regions: dict[tuple[int, Hex], RegionInfo] = field(default_factory=dict)
     displaced: list[DisplacedFeature] = field(default_factory=list)
     history: list[EpochRecord] = field(default_factory=list)
+
+    @property
+    def grid(self) -> Grid:
+        return Grid(self.width, self.height, self.wrap)
+
+    @property
+    def cluster_radius(self) -> int:
+        return self.layer_radii[0]
 
     def protected_hexes(self) -> set[Hex]:
         protected: set[Hex] = set()
@@ -107,7 +123,8 @@ class World:
         return any(h in b.hexes for b in self.bubbles.values())
 
     def add_bubble(self, name: str, hexes: set[Hex]) -> Bubble:
-        bubble = Bubble(name=name, hexes={h for h in hexes if h in self.cells})
+        grid = self.grid
+        bubble = Bubble(name=name, hexes={c for h in hexes if (c := grid.canon(h)) is not None})
         self.bubbles[bubble.id] = bubble
         return bubble
 

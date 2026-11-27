@@ -4,7 +4,7 @@ import pytest
 
 from hexgen.biomes import BiomeSet
 from hexgen.generate import create_world, generate_rift, grow_regions
-from hexgen.hexmath import rectangle
+from hexgen.hexmath import Grid, axial_to_offset, offset_to_axial, rectangle
 from hexgen.params import GenParams
 
 
@@ -57,14 +57,32 @@ def test_region_size_controls_region_count():
     assert len(set(small.values())) > len(set(big.values()))
 
 
-def test_rift_spans_the_map():
-    rift = generate_rift(50, 30, random.Random(3))
-    in_map = set(rectangle(50, 30))
-    assert rift <= in_map
-    from hexgen.hexmath import axial_to_offset
-
+@pytest.mark.parametrize("wrap", [True, False])
+def test_rift_is_a_steep_loop_around_the_globe(wrap):
+    grid = Grid(60, 40, wrap)
+    rift = generate_rift(grid, random.Random(3), inclination=80)
+    assert rift <= set(grid.hexes())
     cols = {axial_to_offset(h)[0] for h in rift}
-    assert 0 in cols and 49 in cols
+    rows = {axial_to_offset(h)[1] for h in rift}
+    assert 0 in cols and 59 in cols  # circles the whole planet
+    assert min(rows) <= 5 and max(rows) >= 34  # reaches near both poles
+    # Contiguous: one connected band (counting the wrap seam).
+    start = next(iter(rift))
+    seen, stack = {start}, [start]
+    while stack:
+        for n in grid.neighbors(stack.pop()):
+            if n in rift and n not in seen:
+                seen.add(n)
+                stack.append(n)
+    assert seen == rift
+
+
+def test_regions_grow_across_the_wrap_seam(biomes):
+    grid = Grid(30, 20, wrap=True)
+    owner = grow_regions(set(grid.hexes()), GenParams(region_size=30), random.Random(4), grid)
+    west = {owner[offset_to_axial(0, row)] for row in range(20)}
+    east = {owner[offset_to_axial(29, row)] for row in range(20)}
+    assert west & east  # at least one region spans the seam
 
 
 def test_weight_override_removes_biome(biomes):

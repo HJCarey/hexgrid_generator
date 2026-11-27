@@ -152,3 +152,6 @@ aside .empty { color: var(--muted); font-style: italic; }
   aside#panel { width: auto; height: 38vh; border-left: none; border-top: 1px solid var(--line); }
   #legend { display: none; }
 }
+
+aside label.check { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+.card.warded { border-color: rgba(255, 214, 90, 0.55); }

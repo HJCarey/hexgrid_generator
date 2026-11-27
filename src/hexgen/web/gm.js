@@ -1,33 +1,37 @@
-// GM page: the full map, reveal painting, hex/region editing, and storms.
+// GM page: the full map, reveal painting, hex/region/continent editing, and storms.
 import { HexMap } from './hexmap.js';
 import { api, bindViewControls, connectUpdates, el, fill, renderLegend, toast } from './ui.js';
 
 const panel = document.getElementById('panel');
 const status = document.getElementById('status');
+const layerSelect = document.getElementById('layer');
 const FEATURE_KINDS = ['settlement', 'ruin', 'lair', 'wanderers', 'event', 'landmark', 'other'];
 const REVEAL_LABELS = { hidden: 'Hidden', biome: 'Biome only', full: 'Scouted' };
+const title = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 let data = null;
-let selection = null;  // {type: 'hex' | 'region', q, r}
+let selection = null;  // {type: 'hex', q, r} | {type: 'cell', level, q, r}
 let dirty = false;     // unsaved text in the panel; don't clobber it on refresh
 
 const map = new HexMap(document.getElementById('map'), {
   onHexClick: (q, r) => showHex(q, r),
-  onRegionClick: (q, r) => showRegion(q, r),
+  onCellClick: (level, q, r) => showCell(level, q, r),
   onPaint: async (hexes) => {
     await api('POST', '/api/gm/reveal', { hexes, level: ['hidden', 'biome', 'full'][map.paintLevel] });
   },
   onHover: (info) => {
     if (!info) { status.textContent = 'Scroll to zoom · drag to pan'; return; }
-    const region = info.region ? ` · region ${info.region.join(',')}` : '';
-    status.textContent = `${info.layer} layer · hex ${info.q},${info.r} (col ${info.col}, row ${info.row})${region}`;
+    const parents = info.parents.map((p) => `${p.name} ${p.hex.join(',')}`).join(' · ');
+    status.textContent = `${info.levelName} layer · hex ${info.q},${info.r} (col ${info.col}, row ${info.row})`
+      + (parents ? ` · ${parents}` : '');
   },
 });
 bindViewControls(map);
+window.hexMap = map;  // handy for debugging from the browser console
 
 // --- header controls -----------------------------------------------------------
 
-document.getElementById('layer').addEventListener('change', (e) => map.setLayerMode(e.target.value));
+layerSelect.addEventListener('change', (e) => map.setLayerMode(e.target.value));
 document.getElementById('clusters').addEventListener('change', (e) => map.setClusters(e.target.checked));
 const fogBox = document.getElementById('fog');
 fogBox.addEventListener('change', (e) => map.setFog(e.target.checked));
@@ -50,9 +54,9 @@ for (const btn of document.querySelectorAll('#tools button')) {
       map.setTool('paint');
       document.body.classList.add('painting');
       if (!fogBox.checked) { fogBox.checked = true; map.setFog(true); }
-      if (map.currentLayer() === 'world') {
-        document.getElementById('layer').value = 'play';
-        map.setLayerMode('play');
+      if (map.currentLevel() > 0) {
+        layerSelect.value = '0';
+        map.setLayerMode('0');
       }
       toast('Paint on the map to change what players see. Right-drag to pan.');
     }
@@ -61,29 +65,51 @@ for (const btn of document.querySelectorAll('#tools button')) {
 
 document.getElementById('storm').addEventListener('click', async () => {
   if (!confirm('Unleash a portal storm? Every hex outside a bubble will be reshuffled.')) return;
-  const report = await api('POST', '/api/gm/storm', {});
-  toast(`Storm! ${report.reshuffled} hexes reshuffled, ${report.protected} protected, ${report.displaced} features displaced.`);
+  const r = await api('POST', '/api/gm/storm', {});
+  toast(`Storm! ${r.reshuffled} hexes reshuffled, ${r.protected} protected, `
+    + `${r.anchored} features held by their bubbles, ${r.displaced} displaced.`);
 });
+
+function buildLayerOptions() {
+  const current = layerSelect.value || 'auto';
+  const options = [el('option', { value: 'auto' }, 'Auto')];
+  for (const layer of [...(data.layers || [])].reverse()) {
+    options.push(el('option', { value: String(layer.level) }, title(layer.name)));
+  }
+  options.push(el('option', { value: '0' }, 'Play'));
+  fill(layerSelect, options);
+  layerSelect.value = [...layerSelect.options].some((o) => o.value === current) ? current : 'auto';
+}
 
 // --- loading -------------------------------------------------------------------
 
 async function loadWorld() {
   data = await api('GET', '/api/gm/world');
   map.setData(data, { keepView: true });
-  document.getElementById('epoch').textContent = `Epoch ${data.epoch} · ${data.width}×${data.height}`;
+  buildLayerOptions();
+  document.getElementById('epoch').textContent =
+    `Epoch ${data.epoch} · ${data.width}×${data.height}${data.wrap ? ' · wraps' : ''}`;
   renderLegend(document.getElementById('legend'), data);
   if (dirty) return;
   if (selection?.type === 'hex') showHex(selection.q, selection.r);
-  else if (selection?.type === 'region') showRegion(selection.q, selection.r);
+  else if (selection?.type === 'cell') showCell(selection.level, selection.q, selection.r);
   else showIntro();
 }
 
+function clusterSizes() {
+  let n = 1;
+  return data.layer_radii.map((k, i) => {
+    n *= 3 * k * k + 3 * k + 1;
+    return `${title(data.layers[i].name)}s hold ${n} play hexes`;
+  }).join('; ');
+}
+
 function showIntro() {
-  fill(panel, 
+  fill(panel,
     el('h2', {}, 'World overview'),
-    el('p', { class: 'sub' }, 'Zoomed out you see the world layer: each big hex is a region of '
-      + `${3 * data.cluster_radius ** 2 + 3 * data.cluster_radius + 1} play hexes. `
-      + 'Zoom in (or double-click a region) to reach the play layer. Click any hex to inspect it.'),
+    el('p', { class: 'sub' }, 'Zoom out to see regions and continents; zoom in (or double-click) to reach '
+      + `the play layer. ${clusterSizes()}. Click anything to inspect it.`),
+    data.wrap && el('p', { class: 'sub' }, 'This world wraps east–west: keep panning sideways to circle the globe.'),
     displacedSection(null),
   );
 }
@@ -104,14 +130,16 @@ async function showHex(q, r) {
     onclick: () => api('POST', '/api/gm/reveal', { hexes: [[q, r]], level, features: withFeatures }),
   }, withFeatures ? 'Scouted + features' : REVEAL_LABELS[level]);
 
-  fill(panel, 
+  fill(panel,
     el('h2', {}, h.biome_name),
     el('div', { class: 'sub' }, `Hex ${h.q},${h.r} · col ${h.col}, row ${h.row}`),
     el('div', { class: 'badges' },
       h.rift && el('span', { class: 'badge rift' }, 'Astral rift'),
       h.bubbles.map((b) => el('span', { class: 'badge bubble' }, `🛡 ${b}`)),
-      el('button', { class: 'link', onclick: () => { map.selectRegion(h.region.q, h.region.r); showRegion(h.region.q, h.region.r); } },
-        `Region ${h.region.name || `${h.region.q},${h.region.r}`}`)),
+      [...h.parents].reverse().map((p) => el('button', {
+        class: 'link',
+        onclick: () => { map.selectCell(p.level, p.q, p.r); showCell(p.level, p.q, p.r); },
+      }, `${title(p.kind)}: ${p.name || `${p.q},${p.r}`}`))),
 
     el('h3', {}, 'Players see'),
     el('div', { class: 'seg' }, revealBtn('hidden'), revealBtn('biome'), revealBtn('full')),
@@ -136,15 +164,18 @@ async function showHex(q, r) {
 }
 
 function featureCard(f) {
-  return el('details', { class: 'card' },
+  return el('details', { class: 'card' + (f.bubble ? ' warded' : '') },
     el('summary', {},
-      el('div', { class: 'kind' }, `${f.kind} · ${f.revealed ? 'revealed' : 'hidden from players'}`),
-      el('div', { class: 'name' }, f.name)),
+      el('div', { class: 'kind' }, [f.kind, f.revealed ? 'revealed' : 'hidden from players'].join(' · ')),
+      el('div', { class: 'name' }, f.bubble ? `🛡 ${f.name}` : f.name)),
+    f.bubble && el('p', { class: 'sub' }, 'Has its own bubble: stays in this hex through storms.'),
     f.public_text && el('p', { class: 'notes' }, f.public_text),
     f.private_text && el('p', { class: 'notes private' }, f.private_text),
     el('div', { class: 'row' },
       el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { revealed: !f.revealed }) },
         f.revealed ? 'Hide from players' : 'Reveal to players'),
+      el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { bubble: !f.bubble }) },
+        f.bubble ? 'Remove bubble' : '🛡 Add bubble'),
       el('button', {
         class: 'danger',
         onclick: () => confirm(`Delete "${f.name}"?`) && api('DELETE', `/api/gm/features/${f.id}`),
@@ -156,18 +187,24 @@ function newFeatureForm(q, r) {
   const name = el('input', { type: 'text', placeholder: 'Name', oninput: markDirty });
   const pub = el('textarea', { placeholder: 'Public description', oninput: markDirty });
   const priv = el('textarea', { placeholder: 'Private GM notes', oninput: markDirty });
+  const bubble = el('input', { type: 'checkbox' });
+  // Settlements usually have a ward; default the box on for them.
+  kind.addEventListener('change', () => { bubble.checked = kind.value === 'settlement'; });
+  bubble.checked = kind.value === 'settlement';
   return el('details', { class: 'card' },
     el('summary', {}, el('div', { class: 'name' }, '＋ Add feature')),
     el('label', {}, 'Kind'), kind,
     el('label', {}, 'Name'), name,
     el('label', {}, 'Public'), pub,
     el('label', {}, 'Private'), priv,
+    el('label', { class: 'check' }, bubble, ' 🛡 Has a bubble (stays put through storms)'),
     el('div', { class: 'row' }, el('button', {
       onclick: async () => {
         if (!name.value.trim()) { toast('Give the feature a name'); return; }
         dirty = false;
         await api('POST', `/api/gm/hex/${q}/${r}/features`, {
           kind: kind.value, name: name.value.trim(), public_text: pub.value, private_text: priv.value,
+          bubble: bubble.checked,
         });
       },
     }, 'Add')));
@@ -186,20 +223,24 @@ function displacedSection(target) {
   ];
 }
 
-// --- region panel ------------------------------------------------------------------
+// --- region / continent panel ---------------------------------------------------------
 
-async function showRegion(q, r) {
-  selection = { type: 'region', q, r };
+async function showCell(level, q, r) {
+  selection = { type: 'cell', level, q, r };
   dirty = false;
-  const g = await api('GET', `/api/gm/region/${q}/${r}`);
-  const name = el('input', { type: 'text', value: g.name, placeholder: 'Region name', oninput: markDirty });
+  const g = await api('GET', `/api/gm/layer/${level}/${q}/${r}`);
+  const name = el('input', { type: 'text', value: g.name, placeholder: `${title(g.kind)} name`, oninput: markDirty });
   const pub = el('textarea', { value: g.public_notes, oninput: markDirty });
   const priv = el('textarea', { value: g.private_notes, oninput: markDirty });
   const colors = Object.fromEntries(data.biomes.map((b) => [b.id, b.color]));
-  fill(panel, 
-    el('h2', {}, g.name || 'Unnamed region'),
-    el('div', { class: 'sub' }, `World-layer hex ${g.q},${g.r} · centered on ${g.center.join(',')}`),
-    el('div', { class: 'row' }, el('button', { onclick: () => map.zoomToRegion(q, r) }, '🔍 Zoom into region')),
+  fill(panel,
+    el('h2', {}, g.name || `Unnamed ${g.kind}`),
+    el('div', { class: 'sub' }, `${title(g.kind)} ${g.q},${g.r} · centered on hex ${g.center.join(',')}`),
+    el('div', { class: 'badges' }, g.parent && el('button', {
+      class: 'link',
+      onclick: () => { map.selectCell(g.parent.level, g.parent.q, g.parent.r); showCell(g.parent.level, g.parent.q, g.parent.r); },
+    }, `${title(g.parent.kind)}: ${g.parent.name || `${g.parent.q},${g.parent.r}`}`)),
+    el('div', { class: 'row' }, el('button', { onclick: () => map.zoomToCell(level, q, r) }, `🔍 Zoom into ${g.kind}`)),
     el('h3', {}, 'Terrain'),
     g.composition.map((c) => [
       el('div', { class: 'sub' }, `${c.name} — ${Math.round(c.fraction * 100)}%`),
@@ -211,11 +252,11 @@ async function showRegion(q, r) {
     el('label', {}, 'Private notes'), priv,
     el('div', { class: 'row' }, el('button', {
       onclick: async () => {
-        await api('PATCH', `/api/gm/region/${q}/${r}`, { name: name.value, public_notes: pub.value, private_notes: priv.value });
+        await api('PATCH', `/api/gm/layer/${level}/${q}/${r}`, { name: name.value, public_notes: pub.value, private_notes: priv.value });
         dirty = false;
-        toast('Region saved');
+        toast(`${title(g.kind)} saved`);
       },
-    }, 'Save region')),
+    }, `Save ${g.kind}`)),
   );
 }
 

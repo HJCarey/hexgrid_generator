@@ -8,11 +8,14 @@ app (GM view + player view with a pannable, zoomable map).
 
 ## Example output
 
-Seed 7, with two bubbles added and the area around one revealed to players:
+A 96×56 wrapping world, seed 7. The purple band is the astral rift, a great circle around the
+globe that skims both poles:
 
-| GM play layer | World layer (37-hex clusters) |
-|---|---|
-| ![play layer](docs/images/play_layer.png) | ![world layer](docs/images/world_layer.png) |
+| GM play layer | Region layer (37 play hexes each) | Continent layer (19 regions each) |
+|---|---|---|
+| ![play layer](docs/images/play_layer.png) | ![region layer](docs/images/world_layer.png) | ![continent layer](docs/images/continent_layer.png) |
+
+After adding a bubble area (Haven) and a settlement with its own bubble (Stonewatch):
 
 | After a storm (gold = bubbles) | Player view |
 |---|---|
@@ -37,7 +40,7 @@ Run commands with `uv run hexgen ...`, and the tests with `uv run pytest`.
 
 ```bash
 # Make a world, save it, and render the play layer + world layer
-uv run hexgen generate --seed 7 -o world.json --png play.png --world-png world.png
+uv run hexgen generate --seed 7 -o world.json --png play.png --world-png regions.png --continent-png continents.png
 
 # Compare 6 random seeds side by side with some settings
 uv run hexgen sweep --region-size 60 --raggedness 0.8 --png sweep.png
@@ -45,6 +48,7 @@ uv run hexgen sweep --region-size 60 --raggedness 0.8 --png sweep.png
 # Protect a city, add a ruin outside it, then run a storm
 uv run hexgen bubble world.json --name Haven --center 20,10 --radius 2
 uv run hexgen feature world.json --at 30,5 --kind ruin --name "Sunken Spire"
+uv run hexgen feature world.json --at 40,30 --kind settlement --name Stonewatch --bubble
 uv run hexgen storm world.json --png after_storm.png
 
 # Show players the terrain around the city
@@ -71,13 +75,17 @@ Map controls (both views):
 
 - **Scroll wheel / pinch**: zoom toward the cursor. **Drag**: pan. **Double-click**: zoom in.
 - `+` / `-` / `F` keys, or the buttons at top right: zoom in, zoom out, fit the map.
-- Zoomed out, the GM sees the **world layer** (one big hex per region). Zoom in, or double-click
-  a region, to reach the **play layer**. At high zoom, terrain icons appear.
+- The GM view has three layers: **continents** (furthest out), **regions**, and the **play
+  layer** of single hexes. "Auto" picks one by zoom level; the Layer menu can force one.
+  Double-click a continent or region to zoom into it. At high zoom, terrain icons appear.
+- Worlds wrap east–west like a globe: keep panning sideways to go round the planet.
 
 GM tools:
 
-- **Inspect**: click a hex to edit notes, features and visibility, or click a region in the world
-  layer to name it.
+- **Inspect**: click a hex to edit notes, features and visibility, or click a region/continent
+  to name it.
+- **Features with a bubble** (🛡, gold ring on the map) stay in their hex through storms. The
+  hex's terrain still changes around them. New settlements get a bubble by default.
 - **Hide / Biome / Scouted**: paint what players can see (set the brush size with the slider).
   Right-drag pans while painting. **Fog** darkens what players can't see.
 - **⚡ Storm**: runs a portal storm. Players' screens update live.
@@ -94,7 +102,9 @@ GM tools:
 | `--affinity` | 0 ignores which biomes "belong" together; higher follows the affinity table more strictly. |
 | `--speckle` | Chance of small out-of-place patches inside regions. |
 | `--weight BIOME=W` | Make a biome more or less common, e.g. `--weight ocean=0`. |
-| `--cluster-radius` | Size of world-layer hexes (radius 3 = 37 play hexes). |
+| `--layers R1,R2` | Cluster radius of regions and continents (default `3,2`: 37-hex regions, 19-region continents). |
+| `--no-wrap` | Flat map that doesn't wrap east–west. |
+| `--rift-tilt DEG` | Rift angle from the equator (0–90). Higher passes closer to the poles. Default: random 74–84. |
 | `--biomes FILE` | Use your own biome list. Copy `src/hexgen/data/biomes.toml` to start. |
 
 ## Code layout

@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from PIL import Image, ImageDraw, ImageFont
 
 from .hexmath import Hex, corners, to_pixel
-from .layers import cluster_center, parent_geometry, parent_of, summarize
+from .layers import ancestor, layer_center, layer_geometry, level_name, summarize_layer
 from .model import Reveal, World
 
 BACKGROUND = (22, 22, 26)
@@ -99,8 +99,7 @@ def render_play(
             draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(15, 15, 15), outline=(250, 250, 250))
 
     if clusters:
-        k = world.cluster_radius
-        parents = {h: parent_of(h, k) for h in world.cells}
+        parents = {h: ancestor(h, world.layer_radii, 1) for h in world.cells}
         width = max(1, round(size / 6))
         for h in world.cells:
             for n in h.neighbors():
@@ -132,17 +131,19 @@ def render_play(
     return img
 
 
-def render_world(world: World, *, size: float = 10, legend: bool = True) -> Image.Image:
-    """The world layer: one big hex per cluster, colored by its dominant biome.
+def render_world(world: World, *, size: float = 10, level: int = 1, legend: bool = True) -> Image.Image:
+    """A layer above play (1 = regions, 2 = continents): one big hex per cell,
+    colored by its dominant biome.
 
     `size` is the play-layer hex size, so this image lines up with render_play.
     """
-    k = world.cluster_radius
-    big, rotation = parent_geometry(k, size)
-    summaries = summarize(world.biome_map(), k, skip=[world.biomes.rift])
-    shapes = {
-        p: corners(*to_pixel(cluster_center(p, k), size), big, rotation) for p in summaries
-    }
+    radii = world.layer_radii
+    if not 1 <= level <= len(radii):
+        raise ValueError(f"this world has no {level_name(level)} layer")
+    big, rotation = layer_geometry(radii, level, size)
+    summaries = summarize_layer(world.biome_map(), radii, level, skip=[world.biomes.rift])
+    center = {p: to_pixel(layer_center(p, radii, level), size) for p in summaries}
+    shapes = {p: corners(*center[p], big, rotation) for p in summaries}
     frame = _Frame((pt for pts in shapes.values() for pt in pts), size, LEGEND_WIDTH if legend else 0)
     img = Image.new("RGB", (frame.width, frame.height), BACKGROUND)
     draw = ImageDraw.Draw(img)
@@ -154,7 +155,7 @@ def render_world(world: World, *, size: float = 10, legend: bool = True) -> Imag
         # Inner hex showing the second-biggest biome when it's a big share.
         fractions = summary.fractions()
         if len(fractions) > 1 and fractions[1][1] >= 0.25:
-            cx, cy = frame(*to_pixel(cluster_center(p, k), size))
+            cx, cy = frame(*center[p])
             draw.polygon(corners(cx, cy, big * 0.4, rotation), fill=world.biomes[fractions[1][0]].rgb)
 
     # The rift is a fixed landmark, drawn on top at play-layer detail.

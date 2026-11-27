@@ -13,6 +13,7 @@ const map = new HexMap(document.getElementById('map'), {
   },
 });
 bindViewControls(map);
+window.hexMap = map;  // handy for debugging from the browser console
 
 async function loadWorld() {
   const data = await api('GET', '/api/play/world');
@@ -55,8 +56,9 @@ async function showHex(q, r) {
     parts.push(el('h3', {}, 'Points of interest'));
     if (h.features.length) {
       for (const f of h.features) {
-        parts.push(el('div', { class: 'card' },
-          el('div', { class: 'kind' }, f.kind), el('div', { class: 'name' }, f.name),
+        parts.push(el('div', { class: f.bubble ? 'card warded' : 'card' },
+          el('div', { class: 'kind' }, f.bubble ? `${f.kind} · 🛡 protected by a bubble` : f.kind),
+          el('div', { class: 'name' }, f.name),
           f.public_text && multiline(f.public_text)));
       }
     } else {

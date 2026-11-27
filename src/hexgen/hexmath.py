@@ -137,3 +137,55 @@ def corners(cx: float, cy: float, size: float, rotation: float = 0.0) -> list[tu
         angle = math.radians(60 * i - 30) + rotation
         pts.append((cx + size * math.cos(angle), cy + size * math.sin(angle)))
     return pts
+
+
+def hex_line(a: Hex, b: Hex) -> list[Hex]:
+    """Every hex on a straight line from a to b (inclusive)."""
+    n = a.distance(b)
+    if n == 0:
+        return [a]
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        out.append(hex_round(a.q + (b.q - a.q) * t + 1e-6, a.r + (b.r - a.r) * t + 2e-6))
+    return out
+
+
+@dataclass(frozen=True)
+class Grid:
+    """A rectangular map, optionally wrapping east-west like a globe.
+
+    With wrap on, walking off the east edge brings you back on the west edge
+    (same row). The north and south edges (the poles) never wrap.
+    """
+
+    width: int
+    height: int
+    wrap: bool = False
+
+    def hexes(self) -> list[Hex]:
+        return rectangle(self.width, self.height)
+
+    def canon(self, h: Hex) -> Hex | None:
+        """The on-map hex that h refers to, or None if it's off the map."""
+        col, row = axial_to_offset(h)
+        if not 0 <= row < self.height:
+            return None
+        if 0 <= col < self.width:
+            return h
+        if not self.wrap:
+            return None
+        return offset_to_axial(col % self.width, row)
+
+    def neighbors(self, h: Hex) -> list[Hex]:
+        """On-map neighbours of an on-map hex (wrapping across the seam if enabled)."""
+        out = []
+        for n in h.neighbors():
+            c = self.canon(n)
+            if c is not None:
+                out.append(c)
+        return out
+
+    def within(self, h: Hex, radius: int) -> set[Hex]:
+        """On-map hexes within `radius` of h."""
+        return {c for x in hexes_within(h, radius) if (c := self.canon(x)) is not None}

@@ -1,7 +1,17 @@
 import pytest
 
 from hexgen.hexmath import Hex, hexes_within
-from hexgen.layers import children_of, cluster_center, cluster_size, parent_of, summarize
+from hexgen.layers import (
+    ancestor,
+    children_of,
+    cluster_center,
+    cluster_size,
+    layer_center,
+    layer_geometry,
+    layer_members,
+    parent_of,
+    summarize,
+)
 
 
 @pytest.mark.parametrize("k", [1, 2, 3, 4])
@@ -43,3 +53,20 @@ def test_summarize():
     summary = summarize(biomes, k, skip=["rift"])[Hex(0, 0)]
     assert summary.dominant == "forest"
     assert summary.total == 5
+
+
+def test_multi_level_layers():
+    radii = [3, 2]
+    for p in hexes_within(Hex(0, 0), 2):
+        members = layer_members(p, radii, 2)
+        assert len(members) == cluster_size(3) * cluster_size(2)
+        assert all(ancestor(h, radii, 2) == p for h in members)
+        assert ancestor(layer_center(p, radii, 2), radii, 2) == p
+
+
+def test_layer_geometry_matches_level_one():
+    from hexgen.layers import parent_geometry
+
+    assert layer_geometry([3, 2], 1, 10) == pytest.approx(parent_geometry(3, 10))
+    big, _ = layer_geometry([3, 2], 2, 10)
+    assert big > parent_geometry(3, 10)[0] * 4

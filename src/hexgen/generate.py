@@ -14,10 +14,10 @@ from __future__ import annotations
 import heapq
 import math
 import random
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .biomes import BiomeSet
-from .hexmath import Hex, axial_to_offset, hexes_within, offset_to_axial, rectangle
+from .hexmath import SQRT3, Grid, Hex, from_pixel, hex_line, hexes_within
 from .model import HexCell, World
 from .params import GenParams
 
@@ -26,7 +26,14 @@ def new_seed() -> int:
     return random.SystemRandom().randrange(2**31)
 
 
-def _components(hexes: set[Hex]) -> list[list[Hex]]:
+Neighbours = Callable[[Hex], list[Hex]]
+
+
+def _neighbours(grid: Grid | None) -> Neighbours:
+    return grid.neighbors if grid is not None else Hex.neighbors
+
+
+def _components(hexes: set[Hex], nb: Neighbours = Hex.neighbors) -> list[list[Hex]]:
     """Connected groups of hexes."""
     seen: set[Hex] = set()
     groups = []
@@ -38,7 +45,7 @@ def _components(hexes: set[Hex]) -> list[list[Hex]]:
         while stack:
             h = stack.pop()
             group.append(h)
-            for n in h.neighbors():
+            for n in nb(h):
                 if n in hexes and n not in seen:
                     seen.add(n)
                     stack.append(n)
@@ -46,8 +53,12 @@ def _components(hexes: set[Hex]) -> list[list[Hex]]:
     return groups
 
 
-def grow_regions(free: set[Hex], params: GenParams, rng: random.Random) -> dict[Hex, int]:
+def grow_regions(
+    free: set[Hex], params: GenParams, rng: random.Random, grid: Grid | None = None
+) -> dict[Hex, int]:
     """Partition `free` into contiguous regions. Returns hex -> region id."""
+    nb = _neighbours(grid)
+    within = grid.within if grid is not None else hexes_within
     if not free:
         return {}
     ordered = sorted(free)
@@ -62,10 +73,10 @@ def grow_regions(free: set[Hex], params: GenParams, rng: random.Random) -> dict[
         h = rng.choice(ordered)
         if h not in blocked:
             seeds.append(h)
-            blocked.update(hexes_within(h, min_sep - 1))
+            blocked.update(within(h, min_sep - 1))
 
     # Every disconnected area (e.g. cut off by the rift) needs its own seed.
-    for group in _components(free):
+    for group in _components(free, nb):
         members = set(group)
         if not any(s in members for s in seeds):
             seeds.append(rng.choice(group))
@@ -85,7 +96,7 @@ def grow_regions(free: set[Hex], params: GenParams, rng: random.Random) -> dict[
         if h in owner:
             continue
         owner[h] = rid
-        for n in h.neighbors():
+        for n in nb(h):
             if n in free and n not in owner:
                 step = ((1 - rag) + rag * rng.expovariate(1.0)) / strengths[rid]
                 heapq.heappush(heap, (cost + step, counter, n, rid))
@@ -122,7 +133,8 @@ def _pick(
 
 
 def assign_region_biomes(
-    owner: dict[Hex, int], biomes: BiomeSet, params: GenParams, rng: random.Random
+    owner: dict[Hex, int], biomes: BiomeSet, params: GenParams, rng: random.Random,
+    nb: Neighbours = Hex.neighbors,
 ) -> dict[int, str]:
     weights = _weights(biomes, params)
     if not weights:
@@ -130,7 +142,7 @@ def assign_region_biomes(
 
     adjacency: dict[int, set[int]] = {rid: set() for rid in set(owner.values())}
     for h, rid in owner.items():
-        for n in h.neighbors():
+        for n in nb(h):
             other = owner.get(n)
             if other is not None and other != rid:
                 adjacency[rid].add(other)
@@ -154,7 +166,8 @@ def assign_region_biomes(
 
 
 def apply_speckle(
-    tiles: dict[Hex, str], biomes: BiomeSet, params: GenParams, rng: random.Random
+    tiles: dict[Hex, str], biomes: BiomeSet, params: GenParams, rng: random.Random,
+    nb: Neighbours = Hex.neighbors,
 ) -> None:
     if params.speckle <= 0:
         return
@@ -168,46 +181,76 @@ def apply_speckle(
             continue
         new = _pick(options, [base], biomes, params.affinity_strength, rng)
         tiles[h] = new
-        for n in h.neighbors():
+        for n in nb(h):
             if n in tiles and rng.random() < 0.35:
                 tiles[n] = new
 
 
 def generate_biomes(
-    hexes: Iterable[Hex], biomes: BiomeSet, params: GenParams, rng: random.Random
+    hexes: Iterable[Hex], biomes: BiomeSet, params: GenParams, rng: random.Random,
+    grid: Grid | None = None,
 ) -> dict[Hex, str]:
-    """Fill the given hexes with biomes. Hexes not listed are left alone."""
+    """Fill the given hexes with biomes. Hexes not listed are left alone.
+
+    Pass the world's grid so regions can grow across the east-west seam of a
+    wrapping map.
+    """
     free = set(hexes)
-    owner = grow_regions(free, params, rng)
-    region_biome = assign_region_biomes(owner, biomes, params, rng)
+    nb = _neighbours(grid)
+    owner = grow_regions(free, params, rng, grid)
+    region_biome = assign_region_biomes(owner, biomes, params, rng, nb)
     tiles = {h: region_biome[rid] for h, rid in owner.items()}
-    apply_speckle(tiles, biomes, params, rng)
+    apply_speckle(tiles, biomes, params, rng, nb)
     return tiles
 
 
 def generate_rift(
-    width: int, height: int, rng: random.Random, wobble: float = 0.4, thickness: float = 0.3
+    grid: Grid,
+    rng: random.Random,
+    inclination: float | None = None,
+    wobble: float = 3.0,
+    thickness: float = 0.3,
 ) -> set[Hex]:
-    """A meandering line of hexes from the west edge to the east edge."""
-    in_map = set(rectangle(width, height))
-    target = height / 2 + rng.uniform(-0.15, 0.15) * height
-    h = offset_to_axial(0, min(max(round(target), 0), height - 1))
-    path = {h}
-    east, north_east, south_east = Hex(1, 0), Hex(1, -1), Hex(0, 1)
-    while axial_to_offset(h)[0] < width - 1:
-        row = axial_to_offset(h)[1]
-        pull = max(-1.0, min(1.0, (target - row) / max(height * 0.2, 1)))
-        w_east = max(1 - wobble, 0.05)
-        w_ne = max(wobble / 2 * (1 - pull), 0.01)
-        w_se = max(wobble / 2 * (1 + pull), 0.01)
-        step = rng.choices([east, north_east, south_east], weights=[w_east, w_ne, w_se])[0]
-        if (h + step) not in in_map:
-            step = east
-        h = h + step
-        path.add(h)
+    """The astral rift: a great circle around the planet, tilted steeply.
+
+    The map is treated as a globe in equirectangular projection: columns are
+    longitude (0-360 degrees) and rows are latitude (north pole at the top).
+    A great circle tilted `inclination` degrees from the equator passes close
+    to both poles. On the flat map it shows up as a steep S-curve: it skims
+    past the north pole, slants down to the south-east, rounds the south pole
+    and climbs back up on the far side of the world.
+
+    wobble: random meander, in degrees of latitude.
+    thickness: chance per step of widening the rift by one hex.
+    """
+    inc = math.radians(inclination if inclination is not None else rng.uniform(74, 84))
+    lon0 = rng.uniform(0, 2 * math.pi)
+    # Integer frequencies keep the meander seamless across the east-west wrap.
+    waves = [(math.radians(rng.uniform(0.5, 1.0) * wobble), rng.randint(2, 6), rng.uniform(0, 2 * math.pi))
+             for _ in range(3)]
+    samples = grid.width * 12
+    path: list[Hex] = []
+    prev: Hex | None = None
+    for i in range(samples + 1):
+        lon = 2 * math.pi * i / samples
+        lat = math.atan(math.tan(inc) * math.sin(lon - lon0))
+        lat += sum(a * math.sin(f * lon + p) for a, f, p in waves)
+        lat = max(-math.pi / 2, min(math.pi / 2, lat))
+        col = lon / (2 * math.pi) * grid.width
+        row = (math.pi / 2 - lat) / math.pi * (grid.height - 1)
+        h = from_pixel(SQRT3 * col, 1.5 * row, 1.0)
+        path.extend(hex_line(prev, h)[1:] if prev is not None else [h])
+        prev = h
+
+    rift: set[Hex] = set()
+    for h in path:
+        c = grid.canon(h)
+        if c is None:
+            continue
+        rift.add(c)
         if rng.random() < thickness:
-            path.add(rng.choice(h.neighbors()))
-    return path & in_map
+            rift.add(rng.choice(grid.neighbors(c)))
+    return rift
 
 
 def create_world(
@@ -216,16 +259,19 @@ def create_world(
     biomes: BiomeSet,
     params: GenParams | None = None,
     seed: int | None = None,
-    cluster_radius: int = 3,
+    layer_radii: list[int] | None = None,
     rift: bool = True,
+    wrap: bool = True,
+    rift_tilt: float | None = None,
 ) -> World:
     """Generate a brand new world."""
     params = params or GenParams()
     seed = new_seed() if seed is None else seed
     rng = random.Random(seed)
-    hexes = rectangle(width, height)
-    rift_hexes = generate_rift(width, height, rng) if rift else set()
-    tiles = generate_biomes((h for h in hexes if h not in rift_hexes), biomes, params, rng)
+    grid = Grid(width, height, wrap)
+    hexes = grid.hexes()
+    rift_hexes = generate_rift(grid, rng, inclination=rift_tilt) if rift else set()
+    tiles = generate_biomes((h for h in hexes if h not in rift_hexes), biomes, params, rng, grid)
     cells = {h: HexCell(biome=biomes.rift if h in rift_hexes else tiles[h]) for h in hexes}
     return World(
         width=width,
@@ -234,6 +280,7 @@ def create_world(
         cells=cells,
         rift=rift_hexes,
         gen_params=params,
-        cluster_radius=cluster_radius,
+        layer_radii=list(layer_radii or [3, 2]),
+        wrap=wrap,
         epoch_seed=seed,
     )

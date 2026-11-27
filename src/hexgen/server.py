@@ -26,7 +26,7 @@ from .hexmath import Hex
 from .model import Feature, RegionInfo, Reveal, World
 from .serialize import load_world, world_to_dict
 from .storm import run_storm
-from .views import hex_payload, region_payload, world_payload
+from .views import hex_payload, layer_cell_payload, world_payload
 
 STATIC_DIR = Path(str(resources.files("hexgen") / "web"))
 
@@ -85,6 +85,7 @@ class NewFeatureBody(BaseModel):
     public_text: str = ""
     private_text: str = ""
     revealed: bool = False
+    bubble: bool = False
 
 
 class FeatureUpdateBody(BaseModel):
@@ -93,6 +94,7 @@ class FeatureUpdateBody(BaseModel):
     public_text: str | None = None
     private_text: str | None = None
     revealed: bool | None = None
+    bubble: bool | None = None
 
 
 class PlaceBody(BaseModel):
@@ -210,18 +212,24 @@ def create_app(world_path: str | Path) -> FastAPI:
             await store.changed()
             return hex_payload(store.world, h, player=False)
 
-    @app.get("/api/gm/region/{q}/{r}")
-    def gm_region(q: int, r: int) -> dict[str, Any]:
-        return region_payload(store.world, Hex(q, r))
+    def check_level(level: int) -> None:
+        if not 1 <= level <= len(store.world.layer_radii):
+            raise HTTPException(404, "no such layer")
 
-    @app.patch("/api/gm/region/{q}/{r}")
-    async def gm_update_region(q: int, r: int, body: RegionBody) -> dict[str, Any]:
+    @app.get("/api/gm/layer/{level}/{q}/{r}")
+    def gm_layer_cell(level: int, q: int, r: int) -> dict[str, Any]:
+        check_level(level)
+        return layer_cell_payload(store.world, level, Hex(q, r))
+
+    @app.patch("/api/gm/layer/{level}/{q}/{r}")
+    async def gm_update_layer_cell(level: int, q: int, r: int, body: RegionBody) -> dict[str, Any]:
+        check_level(level)
         async with store.lock:
-            info = store.world.regions.setdefault(Hex(q, r), RegionInfo())
+            info = store.world.regions.setdefault((level, Hex(q, r)), RegionInfo())
             for key, value in body.model_dump(exclude_none=True).items():
                 setattr(info, key, value)
             await store.changed()
-            return region_payload(store.world, Hex(q, r))
+            return layer_cell_payload(store.world, level, Hex(q, r))
 
     @app.post("/api/gm/displaced/{index}/place")
     async def gm_place_displaced(index: int, body: PlaceBody) -> dict[str, Any]:

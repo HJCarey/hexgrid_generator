@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .biomes import BiomeSet
 from .generate import create_world, new_seed
-from .hexmath import Hex, hexes_within
+from .hexmath import Hex
 from .model import Feature, Reveal, World
 from .params import GenParams
 from .render import contact_sheet, render_play, render_world
@@ -40,9 +40,14 @@ def _add_gen_args(p: argparse.ArgumentParser) -> None:
                    help=f"chance per hex of a small odd patch (default {d.speckle:g})")
     p.add_argument("--weight", action="append", default=[], metavar="BIOME=W",
                    help="override a biome's weight, e.g. --weight ocean=0 (repeatable)")
-    p.add_argument("--cluster-radius", type=int, default=3,
-                   help="world-layer super-hex radius (default 3 = 37 hexes each)")
+    p.add_argument("--layers", default="3,2", metavar="R1,R2",
+                   help="cluster radius of each layer above play: regions, continents "
+                        "(default 3,2 = 37-hex regions, 19-region continents)")
     p.add_argument("--no-rift", action="store_true", help="don't generate the rift")
+    p.add_argument("--no-wrap", action="store_true", help="flat map that doesn't wrap east-west")
+    p.add_argument("--rift-tilt", type=float, metavar="DEG",
+                   help="rift angle from the equator, 0-90; higher passes closer to the poles "
+                        "(default: random 74-84)")
     p.add_argument("--biomes", type=Path, help="custom biome TOML file")
 
 
@@ -61,6 +66,10 @@ def _params(args: argparse.Namespace) -> GenParams:
     )
 
 
+def _radii(args: argparse.Namespace) -> list[int]:
+    return [int(x) for x in args.layers.split(",") if x.strip()]
+
+
 def _render_outputs(world: World, args: argparse.Namespace) -> None:
     size = args.hex_size
     if getattr(args, "png", None):
@@ -68,7 +77,10 @@ def _render_outputs(world: World, args: argparse.Namespace) -> None:
         print(f"play layer  -> {args.png}")
     if getattr(args, "world_png", None):
         render_world(world, size=size).save(args.world_png)
-        print(f"world layer -> {args.world_png}")
+        print(f"region layer -> {args.world_png}")
+    if getattr(args, "continent_png", None) and len(world.layer_radii) >= 2:
+        render_world(world, size=size, level=2).save(args.continent_png)
+        print(f"continent layer -> {args.continent_png}")
     if getattr(args, "player_png", None):
         render_play(world, size=size, view="player").save(args.player_png)
         print(f"player view -> {args.player_png}")
@@ -76,7 +88,8 @@ def _render_outputs(world: World, args: argparse.Namespace) -> None:
 
 def _add_render_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--png", type=Path, help="write the GM play-layer image here")
-    p.add_argument("--world-png", type=Path, help="write the world-layer image here")
+    p.add_argument("--world-png", type=Path, help="write the region-layer image here")
+    p.add_argument("--continent-png", type=Path, help="write the continent-layer image here")
     p.add_argument("--player-png", type=Path, help="write the player-view image here")
     p.add_argument("--hex-size", type=float, default=10, help="hex size in pixels (default 10)")
 
@@ -84,7 +97,8 @@ def _add_render_args(p: argparse.ArgumentParser) -> None:
 def cmd_generate(args: argparse.Namespace) -> None:
     biomes = BiomeSet.load(args.biomes)
     world = create_world(args.width, args.height, biomes, _params(args), seed=args.seed,
-                         cluster_radius=args.cluster_radius, rift=not args.no_rift)
+                         layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
+                         rift_tilt=args.rift_tilt)
     print(f"generated {args.width}x{args.height} world, seed {world.epoch_seed}")
     if args.output:
         save_world(world, args.output)
@@ -100,7 +114,8 @@ def cmd_sweep(args: argparse.Namespace) -> None:
     images = []
     for seed in seeds:
         world = create_world(args.width, args.height, biomes, params, seed=seed,
-                             cluster_radius=args.cluster_radius, rift=not args.no_rift)
+                             layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
+                         rift_tilt=args.rift_tilt)
         images.append((f"seed {seed}", render_play(world, size=args.hex_size, legend=False)))
     contact_sheet(images, columns=args.columns).save(args.png)
     print(f"{len(seeds)} worlds -> {args.png}")
@@ -112,15 +127,16 @@ def cmd_storm(args: argparse.Namespace) -> None:
     world = load_world(args.world)
     report = run_storm(world, seed=args.seed)
     print(f"storm! epoch {report.epoch} (seed {report.seed}): {report.reshuffled} hexes reshuffled, "
-          f"{report.protected} protected, {report.displaced} features displaced")
+          f"{report.protected} protected, {report.displaced} features displaced, "
+          f"{report.anchored} anchored by bubbles")
     save_world(world, args.output or args.world)
     _render_outputs(world, args)
 
 
 def cmd_render(args: argparse.Namespace) -> None:
     world = load_world(args.world)
-    if args.layer == "world":
-        img = render_world(world, size=args.hex_size)
+    if args.layer in ("region", "continent"):
+        img = render_world(world, size=args.hex_size, level=1 if args.layer == "region" else 2)
     else:
         img = render_play(world, size=args.hex_size, view=args.view, coords=args.coords,
                           clusters=not args.no_clusters)
@@ -130,7 +146,7 @@ def cmd_render(args: argparse.Namespace) -> None:
 
 def cmd_bubble(args: argparse.Namespace) -> None:
     world = load_world(args.world)
-    bubble = world.add_bubble(args.name, set(hexes_within(args.center, args.radius)))
+    bubble = world.add_bubble(args.name, world.grid.within(args.center, args.radius))
     save_world(world, args.world)
     print(f"bubble {bubble.name!r} ({bubble.id}) protects {len(bubble.hexes)} hexes")
 
@@ -139,7 +155,7 @@ def cmd_reveal(args: argparse.Namespace) -> None:
     world = load_world(args.world)
     level = Reveal(args.level)
     count = 0
-    for h in hexes_within(args.center, args.radius):
+    for h in world.grid.within(args.center, args.radius):
         if h in world.cells:
             world.cells[h].reveal = level
             if level == Reveal.FULL and args.features:
@@ -154,7 +170,7 @@ def cmd_feature(args: argparse.Namespace) -> None:
     world = load_world(args.world)
     if args.at not in world.cells:
         sys.exit(f"{args.at.key()} is not on the map")
-    f = world.add_feature(args.at, Feature(kind=args.kind, name=args.name,
+    f = world.add_feature(args.at, Feature(kind=args.kind, name=args.name, bubble=args.bubble,
                                            public_text=args.public, private_text=args.private))
     save_world(world, args.world)
     print(f"added {f.kind} {f.name!r} at {args.at.key()}")
@@ -162,8 +178,9 @@ def cmd_feature(args: argparse.Namespace) -> None:
 
 def cmd_info(args: argparse.Namespace) -> None:
     world = load_world(args.world)
-    print(f"{world.width}x{world.height} hexes, epoch {world.epoch} (seed {world.epoch_seed}), "
-          f"{len(world.rift)} rift hexes")
+    print(f"{world.width}x{world.height} hexes{' (wraps east-west)' if world.wrap else ''}, "
+          f"epoch {world.epoch} (seed {world.epoch_seed}), {len(world.rift)} rift hexes, "
+          f"layers {','.join(map(str, world.layer_radii))}")
     counts: dict[str, int] = {}
     for c in world.cells.values():
         counts[c.biome] = counts.get(c.biome, 0) + 1
@@ -217,7 +234,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("render", help="render a saved world")
     p.add_argument("world", type=Path)
     p.add_argument("--png", type=Path, required=True)
-    p.add_argument("--layer", choices=["play", "world"], default="play")
+    p.add_argument("--layer", choices=["play", "region", "continent"], default="play")
     p.add_argument("--view", choices=["gm", "player"], default="gm")
     p.add_argument("--hex-size", type=float, default=10)
     p.add_argument("--coords", action="store_true", help="label hexes with Q,R (needs --hex-size >= 16)")
@@ -246,6 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", required=True)
     p.add_argument("--public", default="")
     p.add_argument("--private", default="")
+    p.add_argument("--bubble", action="store_true", help="give it a bubble so it survives storms")
     p.set_defaults(func=cmd_feature)
 
     p = sub.add_parser("serve", help="run the web app (GM + player views) for a saved world")

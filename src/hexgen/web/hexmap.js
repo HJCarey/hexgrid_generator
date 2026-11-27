@@ -2,6 +2,10 @@
 // Plain JavaScript (no build step). Geometry matches src/hexgen/hexmath.py:
 // pointy-top hexes, axial (q, r) coordinates, "odd-r" offset rectangles.
 // All drawing happens in "world units" where a hex's corner radius is 1.
+//
+// Layers: level 0 = play hexes; level 1, 2, ... = clusters of the level below
+// (regions, continents). Wrapping maps are drawn as repeated copies side by
+// side, so panning east or west goes round the globe forever.
 
 export const SQRT3 = Math.sqrt(3);
 const DIRS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -12,7 +16,8 @@ const CORNERS = Array.from({ length: 6 }, (_, i) => {
 
 const BG = '#16161a';
 const FOG = ['#262932', '#2a2d37', '#2e313b'];
-const WORLD_ZOOM = 4.5;   // GM "auto" mode shows the world layer below this zoom (or when zoomed out to fit)
+const PLAY_MIN = 7;       // auto mode: play layer when a hex is at least this many px across (radius)
+const LAYER_MIN_PX = 16;  // auto mode: use the finest layer whose cells are at least this big
 const CACHE_ZOOM = 4;     // below this the play layer is drawn from a pre-rendered bitmap
 const OUTLINE_ZOOM = 10;  // hex outlines appear above this
 const GLYPH_ZOOM = 20;    // terrain glyphs appear above this
@@ -23,6 +28,7 @@ export const offsetToAxial = (col, row) => [col - ((row - (row & 1)) >> 1), row]
 export const axialToOffset = (q, r) => [q + ((r - (r & 1)) >> 1), r];
 export const hexToPixel = (q, r) => [SQRT3 * (q + r / 2), 1.5 * r];
 const hexDistance = (dq, dr) => Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+const mod = (a, n) => ((a % n) + n) % n;
 
 export function pixelToHex(x, y) {
   const q = (SQRT3 / 3) * x - y / 3;
@@ -46,7 +52,7 @@ export function hexesWithin(q, r, radius) {
   return out;
 }
 
-// World-layer clusters (see layers.py).
+// Layer clusters (see layers.py).
 export function clusterCenter(pq, pr, k) {
   return [(2 * k + 1) * pq + k * pr, -k * pq + (k + 1) * pr];
 }
@@ -64,6 +70,16 @@ export function parentOf(q, r, k) {
     }
   }
   return [u0, v0];
+}
+
+export function ancestor(q, r, radii, level) {
+  for (let i = 0; i < level; i++) [q, r] = parentOf(q, r, radii[i]);
+  return [q, r];
+}
+
+export function layerCenter(q, r, radii, level) {
+  for (let i = level - 1; i >= 0; i--) [q, r] = clusterCenter(q, r, radii[i]);
+  return [q, r];
 }
 
 // --- drawing helpers ----------------------------------------------------------
@@ -177,8 +193,8 @@ const GLYPHS = {
 
 export class HexMap {
   /**
-   * opts: onHexClick(q, r), onRegionClick(pq, pr), onPaint([[q, r], ...]),
-   *       onHover(info | null), onView()
+   * opts: onHexClick(q, r), onCellClick(level, q, r), onPaint([[q, r], ...]),
+   *       onHover(info | null), onView({level, levelName, scale})
    */
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
@@ -190,17 +206,18 @@ export class HexMap {
     this.tool = 'inspect';      // 'inspect' | 'paint'
     this.paintLevel = 0;        // reveal code applied by the paint tool
     this.brush = 0;
-    this.layerMode = 'auto';    // 'auto' | 'play' | 'world'
+    this.layerMode = 'auto';    // 'auto' | 0 (play) | 1 (regions) | 2 (continents) ...
     this.showFog = false;
     this.showClusters = true;
-    this.hover = null;          // [q, r]
+    this.hover = null;          // [q, r] canonical play hex
     this.selected = null;       // [q, r]
-    this.selectedRegion = null; // [pq, pr]
+    this.selectedCell = null;   // {level, q, r}
     this.pointers = new Map();
     this.drag = null;
     this.pinch = null;
     this._raf = 0;
     this._cache = null;
+    this._levelCache = {};
     this._anim = 0;
     new ResizeObserver(() => this._resize()).observe(canvas);
     this._bindEvents();
@@ -217,20 +234,25 @@ export class HexMap {
   }
 
   setTool(tool) { this.tool = tool; this.render(); }
-  setLayerMode(mode) { this.layerMode = mode; this.render(); }
+  setLayerMode(mode) { this.layerMode = mode === 'auto' ? 'auto' : Number(mode); this.render(); }
   setFog(on) { this.showFog = on; this._cache = null; this.render(); }
   setClusters(on) { this.showClusters = on; this.render(); }
   setBrush(radius) { this.brush = radius; this.render(); }
-  select(q, r) { this.selected = q == null ? null : [q, r]; this.selectedRegion = null; this.render(); }
-  selectRegion(pq, pr) { this.selectedRegion = pq == null ? null : [pq, pr]; this.selected = null; this.render(); }
+  select(q, r) { this.selected = q == null ? null : [q, r]; this.selectedCell = null; this.render(); }
+  selectCell(level, q, r) { this.selectedCell = level == null ? null : { level, q, r }; this.selected = null; this.render(); }
 
-  currentLayer() {
-    if (!this.data || !this.data.regions) return 'play';
-    if (this.layerMode !== 'auto') return this.layerMode;
-    return this.cam.s < this._worldZoom() ? 'world' : 'play';
+  levelCount() { return this.data?.layers ? this.data.layers.length : 0; }
+  levelName(level) { return level === 0 ? 'play' : this.data.layers[level - 1].name; }
+
+  currentLevel() {
+    const n = this.levelCount();
+    if (!n) return 0;
+    if (this.layerMode !== 'auto') return Math.min(this.layerMode, n);
+    const s = this.cam.s;
+    if (s >= PLAY_MIN) return 0;
+    for (let level = 1; level < n; level++) if (this.geom[level].R * s >= LAYER_MIN_PX) return level;
+    return n;
   }
-
-  _worldZoom() { return Math.max(WORLD_ZOOM, this.fitScale * 1.5); }
 
   fit() {
     const { width, height } = this._viewSize();
@@ -249,7 +271,8 @@ export class HexMap {
 
   zoomAt(sx, sy, factor) {
     const [wx, wy] = this.screenToWorld(sx, sy);
-    const s = Math.max(this.fitScale * 0.5, Math.min(120, this.cam.s * factor));
+    const minS = this.fitScale * (this.data?.wrap ? 0.8 : 0.5);
+    const s = Math.max(minS, Math.min(120, this.cam.s * factor));
     const { width, height } = this._viewSize();
     this.cam = { x: wx - (sx - width / 2) / s, y: wy - (sy - height / 2) / s, s };
     this.render();
@@ -258,6 +281,10 @@ export class HexMap {
   /** Smoothly move the camera to world point (x, y) at scale s. */
   flyTo(x, y, s = this.cam.s) {
     const from = { ...this.cam };
+    if (this.data?.wrap) {  // go the short way round the globe
+      const P = this._period();
+      x = from.x + mod(x - from.x + P / 2, P) - P / 2;
+    }
     const start = performance.now();
     const step = (now) => {
       const t = Math.min(1, (now - start) / 350);
@@ -279,12 +306,15 @@ export class HexMap {
     this.flyTo(x, y, s ?? Math.max(this.cam.s, 16));
   }
 
-  zoomToRegion(pq, pr) {
-    const [cq, cr] = clusterCenter(pq, pr, this.data.cluster_radius);
+  /** Zoom so a region/continent fills most of the view, showing the layer below it. */
+  zoomToCell(level, q, r) {
+    const [cq, cr] = layerCenter(q, r, this.data.layer_radii, level);
     const [x, y] = hexToPixel(cq, cr);
     const { width, height } = this._viewSize();
-    const span = (2 * this.data.cluster_radius + 3) * SQRT3;
-    this.flyTo(x, y, Math.max(this._worldZoom() * 1.3, Math.min(width, height) / span));
+    let s = Math.min(width, height) / (2 * this.geom[level].R * 1.6);
+    if (level === 1) s = Math.max(s, PLAY_MIN * 1.2);
+    else s = Math.min(s, PLAY_MIN * 0.9);
+    this.flyTo(x, y, s);
   }
 
   screenToWorld(sx, sy) {
@@ -292,13 +322,20 @@ export class HexMap {
     return [(sx - width / 2) / this.cam.s + this.cam.x, (sy - height / 2) / this.cam.s + this.cam.y];
   }
 
+  /** The on-map hex at a screen point (wrapping handled), or null. */
   hexAt(sx, sy) {
-    return pixelToHex(...this.screenToWorld(sx, sy));
+    const [q, r] = pixelToHex(...this.screenToWorld(sx, sy));
+    return this.canon(q, r);
   }
 
-  inMap(q, r) {
+  /** Map any axial hex to the on-map hex it refers to, or null if off the map. */
+  canon(q, r) {
     const [col, row] = axialToOffset(q, r);
-    return col >= 0 && row >= 0 && col < this.data.width && row < this.data.height;
+    const d = this.data;
+    if (row < 0 || row >= d.height) return null;
+    if (col >= 0 && col < d.width) return [q, r];
+    if (!d.wrap) return null;
+    return offsetToAxial(mod(col, d.width), row);
   }
 
   /** Locally apply a reveal level (instant feedback while painting). */
@@ -319,6 +356,7 @@ export class HexMap {
   // --- setup ------------------------------------------------------------------
 
   _viewSize() { return { width: this.canvas.clientWidth, height: this.canvas.clientHeight }; }
+  _period() { return SQRT3 * this.data.width; }
 
   _resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -337,9 +375,10 @@ export class HexMap {
   _prepare() {
     const d = this.data;
     const n = d.width * d.height;
+    const radii = d.layer_radii || [];
     this.colors = d.biomes.map((b) => [0.93, 1, 1.06].map((f) => shade(b.color, f)));
-    this.glyphColors = d.biomes.map((b) => (b.id === 'ocean' ? shade(b.color, 1.5)
-      : b.id === d.biomes[d.rift_index].id ? '#f3e8ff' : shade(b.color, 0.62)));
+    this.glyphColors = d.biomes.map((b, i) => (b.id === 'ocean' ? shade(b.color, 1.5)
+      : i === d.rift_index ? '#f3e8ff' : shade(b.color, 0.62)));
     this.variant = new Uint8Array(n);
     this.rand = new Float32Array(n);
     for (let row = 0; row < d.height; row++) {
@@ -349,14 +388,15 @@ export class HexMap {
         this.rand[row * d.width + col] = (h >>> 8) / 16777216;
       }
     }
-    this.markers = d.markers.map(([q, r, count]) => ({ q, r, count, xy: hexToPixel(q, r) }));
+    this.markers = d.markers.map(([q, r, count, bubble]) => ({ q, r, count, bubble, xy: hexToPixel(q, r) }));
 
     this.bubbleSegs = [];
     for (const b of d.bubbles) {
       const set = new Set(b.hexes.map(([q, r]) => `${q},${r}`));
       for (const [q, r] of b.hexes) {
         for (let k = 0; k < 6; k++) {
-          if (!set.has(`${q + DIRS[k][0]},${r + DIRS[k][1]}`)) this.bubbleSegs.push(edge(q, r, k));
+          const c = this.canon(q + DIRS[k][0], r + DIRS[k][1]);
+          if (!c || !set.has(`${c[0]},${c[1]}`)) this.bubbleSegs.push(edge(q, r, k));
         }
       }
     }
@@ -365,49 +405,74 @@ export class HexMap {
     for (let i = 0; i < n; i++) {
       if (d.tiles[i] === d.rift_index) {
         const row = Math.floor(i / d.width), col = i % d.width;
-        this.riftCells.push([SQRT3 * (col + (row & 1) / 2), 1.5 * row, this.rand[i]]);
+        this.riftCells.push([SQRT3 * (col + (row & 1) / 2), 1.5 * row]);
       }
     }
 
-    this.clusterSegs = null;
-    this.regionGeom = null;
-    if (d.regions) {
-      const k = d.cluster_radius;
-      const parent = new Float64Array(n);
-      for (let row = 0; row < d.height; row++) {
-        for (let col = 0; col < d.width; col++) {
-          const [pq, pr] = parentOf(...offsetToAxial(col, row), k);
-          parent[row * d.width + col] = pq * 100003 + pr;
-        }
-      }
-      this.clusterSegs = Array.from({ length: d.height }, () => []);
-      for (let row = 0; row < d.height; row++) {
-        for (let col = 0; col < d.width; col++) {
-          const [q, r] = offsetToAxial(col, row);
-          for (let dir = 0; dir < 3; dir++) {
-            const nq = q + DIRS[dir][0], nr = r + DIRS[dir][1];
-            const [nc, nrow] = axialToOffset(nq, nr);
-            if (nc < 0 || nrow < 0 || nc >= d.width || nrow >= d.height) continue;
-            if (parent[row * d.width + col] !== parent[nrow * d.width + nc]) this.clusterSegs[row].push(edge(q, r, dir));
-          }
-        }
-      }
-      const ax = SQRT3 * ((2 * k + 1) - k / 2), ay = -1.5 * k;
+    // Geometry of each layer above play.
+    this.geom = [null];
+    for (const layer of d.layers || []) {
+      const L = layer.level;
+      const [aq, ar] = layerCenter(1, 0, radii, L), [oq, or] = layerCenter(0, 0, radii, L);
+      const [ax, ay] = hexToPixel(aq - oq, ar - or);
       const R = Math.hypot(ax, ay) / SQRT3, rot = Math.atan2(ay, ax);
       const pts = (scale) => Array.from({ length: 6 }, (_, i) => {
         const a = (Math.PI / 180) * (60 * i - 30) + rot;
         return [Math.cos(a) * R * scale, Math.sin(a) * R * scale];
       });
-      this.regionGeom = {
-        R, outer: pts(1), inner: pts(0.42),
-        regions: d.regions.map((g) => ({ ...g, xy: hexToPixel(...g.center), v: hash2(...g.parent) % 3 })),
+      this.geom[L] = {
+        R, rot, outer: pts(1), inner: pts(0.42),
+        cells: layer.cells.map((c) => ({ ...c, xy: hexToPixel(...c.center), v: hash2(...c.hex) % 3 })),
       };
     }
+
+    // Region/continent borders on the play layer: for each hex edge, the
+    // coarsest level at which the two sides belong to different cells.
+    this.borderSegs = null;
+    if (d.layers?.length) {
+      const levels = d.layers.length;
+      const keys = Array.from({ length: levels }, () => new Float64Array(n));
+      for (let row = 0; row < d.height; row++) {
+        for (let col = 0; col < d.width; col++) {
+          let [q, r] = offsetToAxial(col, row);
+          for (let L = 0; L < levels; L++) {
+            [q, r] = parentOf(q, r, radii[L]);
+            keys[L][row * d.width + col] = q * 100003 + r;
+          }
+        }
+      }
+      this.borderSegs = Array.from({ length: d.height }, () => []);
+      for (let row = 0; row < d.height; row++) {
+        for (let col = 0; col < d.width; col++) {
+          const [q, r] = offsetToAxial(col, row);
+          const i = row * d.width + col;
+          for (let dir = 0; dir < 3; dir++) {
+            const c = this.canon(q + DIRS[dir][0], r + DIRS[dir][1]);
+            if (!c) continue;
+            const [nc, nrow] = axialToOffset(...c);
+            const j = nrow * d.width + nc;
+            let level = 0;
+            for (let L = levels; L >= 1; L--) if (keys[L - 1][i] !== keys[L - 1][j]) { level = L; break; }
+            if (level) this.borderSegs[row].push([...edge(q, r, dir), level]);
+          }
+        }
+      }
+    }
     this._cache = null;
-    this._worldCache = null;
+    this._levelCache = {};
   }
 
   // --- drawing ----------------------------------------------------------------
+
+  _copies() {
+    if (!this.data.wrap) return [0];
+    const P = this._period(), b = this._bounds();
+    const { width } = this._viewSize();
+    const [x0] = this.screenToWorld(0, 0), [x1] = this.screenToWorld(width, 0);
+    const out = [];
+    for (let k = Math.ceil((x0 - b.x1) / P); k <= Math.floor((x1 - b.x0) / P); k++) out.push(k * P);
+    return out;
+  }
 
   _draw() {
     const ctx = this.ctx;
@@ -416,19 +481,41 @@ export class HexMap {
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     if (!this.data) return;
+    if (this.data.wrap) {  // keep the camera near the "real" copy so numbers stay small
+      const P = this._period();
+      const wrapped = mod(this.cam.x, P);
+      if (Math.abs(wrapped - this.cam.x) > P * 1.5) this.cam.x = wrapped;
+    }
     const { width, height } = this._viewSize();
     const s = this.cam.s;
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (width / 2 - this.cam.x * s), dpr * (height / 2 - this.cam.y * s));
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    const layer = this.currentLayer();
-    if (layer === 'world') this._drawWorld();
-    else this._drawPlay();
-    this._drawOverlays(layer);
-    this.opts.onView?.({ layer, scale: s });
+    const level = this.currentLevel();
+    const copies = this._copies();
+    for (const ox of copies) {
+      ctx.save();
+      ctx.translate(ox, 0);
+      if (level > 0 && this.data.wrap) {
+        // Big region hexes overhang the seam; clip each copy to its own strip.
+        ctx.beginPath();
+        ctx.rect(-SQRT3 / 2, -1e6, this._period(), 2e6);
+        ctx.clip();
+      }
+      if (level === 0) this._drawPlay(ox);
+      else this._drawLevel(level);
+      ctx.restore();
+    }
+    for (const ox of copies) {
+      ctx.save();
+      ctx.translate(ox, 0);
+      this._drawOverlays(level, ox);
+      ctx.restore();
+    }
+    this.opts.onView?.({ level, levelName: this.levelName(level), scale: s });
   }
 
-  _visibleRange() {
+  _visibleRange(ox = 0) {
     const { width, height } = this._viewSize();
     const [x0, y0] = this.screenToWorld(0, 0);
     const [x1, y1] = this.screenToWorld(width, height);
@@ -436,9 +523,9 @@ export class HexMap {
     return {
       r0: Math.max(0, Math.floor((y0 - 1) / 1.5)),
       r1: Math.min(d.height - 1, Math.ceil((y1 + 1) / 1.5)),
-      c0: Math.max(0, Math.floor(x0 / SQRT3) - 1),
-      c1: Math.min(d.width - 1, Math.ceil(x1 / SQRT3) + 1),
-      x0, y0, x1, y1,
+      c0: Math.max(0, Math.floor((x0 - ox) / SQRT3) - 1),
+      c1: Math.min(d.width - 1, Math.ceil((x1 - ox) / SQRT3) + 1),
+      x0: x0 - ox, y0, x1: x1 - ox, y1,
     };
   }
 
@@ -468,10 +555,11 @@ export class HexMap {
     }
   }
 
-  _drawPlay() {
+  _drawPlay(ox) {
     const ctx = this.ctx, d = this.data, s = this.cam.s;
     if (s < CACHE_ZOOM) { this._drawCache(); return; }
-    const v = this._visibleRange();
+    const v = this._visibleRange(ox);
+    if (v.c0 > v.c1) return;
     const fogOverlay = this.showFog && d.view === 'gm';
     this._fillCells(ctx, [v.r0, v.r1], [v.c0, v.c1], 1 + 0.7 / s, fogOverlay);
 
@@ -541,10 +629,10 @@ export class HexMap {
     this.ctx.drawImage(c.canvas, c.x0, c.y0, c.canvas.width / c.cs, c.canvas.height / c.cs);
   }
 
-  _drawWorld() {
-    const ctx = this.ctx, g = this.regionGeom, s = this.cam.s;
-    if (!this._worldCache) {
-      // The world layer only shows when zoomed out, so draw it once to a bitmap.
+  _drawLevel(level) {
+    const ctx = this.ctx, g = this.geom[level], s = this.cam.s;
+    if (!this._levelCache[level]) {
+      // Layers above play only show when zoomed out, so draw each once to a bitmap.
       const b = this._bounds();
       const pad = g.R;
       const bw = b.x1 - b.x0 + 2 * pad, bh = b.y1 - b.y0 + 2 * pad;
@@ -554,50 +642,58 @@ export class HexMap {
       const cctx = c.getContext('2d');
       cctx.setTransform(cs, 0, 0, cs, (pad - b.x0) * cs, (pad - b.y0) * cs);
       cctx.lineJoin = 'round';
-      this._paintWorld(cctx, cs);
-      this._worldCache = { canvas: c, cs, x0: b.x0 - pad, y0: b.y0 - pad };
+      this._paintLevel(cctx, cs, level);
+      this._levelCache[level] = { canvas: c, cs, x0: b.x0 - pad, y0: b.y0 - pad };
     }
-    const c = this._worldCache;
+    const c = this._levelCache[level];
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(c.canvas, c.x0, c.y0, c.canvas.width / c.cs, c.canvas.height / c.cs);
 
     if (g.R * s > 26) {
-      ctx.font = `600 ${13 / s}px system-ui, sans-serif`;
+      ctx.font = `600 ${(level >= 2 ? 15 : 13) / s}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 3 / s;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.fillStyle = '#fff';
-      for (const reg of g.regions) {
-        if (!reg.name) continue;
-        ctx.strokeText(reg.name, reg.xy[0], reg.xy[1]);
-        ctx.fillText(reg.name, reg.xy[0], reg.xy[1]);
+      for (const cell of g.cells) {
+        if (!cell.name) continue;
+        ctx.strokeText(cell.name, cell.xy[0], cell.xy[1]);
+        ctx.fillText(cell.name, cell.xy[0], cell.xy[1]);
       }
     }
   }
 
-  _paintWorld(ctx, s) {
-    const d = this.data, g = this.regionGeom;
+  _paintLevel(ctx, s, level) {
+    const d = this.data, g = this.geom[level];
     const fills = new Map(), inner = new Map(), outline = new Path2D();
-    for (const reg of g.regions) {
-      const [x, y] = reg.xy;
-      const key = reg.dominant * 3 + reg.v;
+    for (const cell of g.cells) {
+      const [x, y] = cell.xy;
+      const key = cell.dominant * 3 + cell.v;
       if (!fills.has(key)) fills.set(key, new Path2D());
       addPoly(fills.get(key), x, y, g.outer);
       addPoly(outline, x, y, g.outer);
-      if (reg.second != null && reg.second_frac >= 0.25) {
-        if (!inner.has(reg.second)) inner.set(reg.second, new Path2D());
-        addPoly(inner.get(reg.second), x, y, g.inner);
+      if (cell.second != null && cell.second_frac >= 0.25) {
+        if (!inner.has(cell.second)) inner.set(cell.second, new Path2D());
+        addPoly(inner.get(cell.second), x, y, g.inner);
       }
     }
     for (const [key, p] of fills) { ctx.fillStyle = this.colors[Math.floor(key / 3)][key % 3]; ctx.fill(p); }
     for (const [t, p] of inner) { ctx.fillStyle = this.colors[t][0]; ctx.fill(p); }
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-    ctx.lineWidth = 1.5 / s;
+    if (level >= 2) {
+      // Faint outlines of the layer below, to keep your bearings.
+      const sub = this.geom[level - 1], p = new Path2D();
+      for (const cell of sub.cells) addPoly(p, cell.xy[0], cell.xy[1], sub.outer);
+      ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+      ctx.lineWidth = 1 / s;
+      ctx.stroke(p);
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    ctx.lineWidth = (level >= 2 ? 2.5 : 1.5) / s;
     ctx.stroke(outline);
 
     const rift = new Path2D();
-    for (const [x, y] of this.riftCells) addHex(rift, x, y, 1.1);
+    for (const [x, y] of this.riftCells) addHex(rift, x, y, level >= 2 ? 1.4 : 1.1);
     ctx.save();
     ctx.shadowColor = 'rgba(200,130,255,0.95)';
     ctx.shadowBlur = 8;
@@ -606,18 +702,25 @@ export class HexMap {
     ctx.restore();
   }
 
-  _drawOverlays(layer) {
+  _drawOverlays(level, ox) {
     const ctx = this.ctx, s = this.cam.s, d = this.data;
 
-    if (layer === 'play' && this.showClusters && this.clusterSegs && s >= 2.5) {
-      const v = this._visibleRange();
-      const p = new Path2D();
+    if (level === 0 && this.showClusters && this.borderSegs && s >= 2.5) {
+      const v = this._visibleRange(ox);
+      const minor = new Path2D(), major = new Path2D();
       for (let row = v.r0; row <= v.r1; row++) {
-        for (const [x1, y1, x2, y2] of this.clusterSegs[row]) { p.moveTo(x1, y1); p.lineTo(x2, y2); }
+        for (const [x1, y1, x2, y2, L] of this.borderSegs[row]) {
+          if (x2 < v.x0 - 1 || x1 > v.x1 + 1) continue;
+          const p = L >= 2 ? major : minor;
+          p.moveTo(x1, y1); p.lineTo(x2, y2);
+        }
       }
-      ctx.strokeStyle = 'rgba(10,10,16,0.6)';
+      ctx.strokeStyle = 'rgba(10,10,16,0.55)';
       ctx.lineWidth = Math.max(1, s * 0.07) / s;
-      ctx.stroke(p);
+      ctx.stroke(minor);
+      ctx.strokeStyle = 'rgba(10,10,16,0.85)';
+      ctx.lineWidth = Math.max(2, s * 0.15) / s;
+      ctx.stroke(major);
     }
 
     if (this.bubbleSegs.length) {
@@ -632,15 +735,24 @@ export class HexMap {
       ctx.restore();
     }
 
-    if (layer === 'play' && s >= 5 && this.markers.length) {
-      const p = new Path2D();
+    if (level === 0 && s >= 5 && this.markers.length) {
+      const plain = new Path2D(), warded = new Path2D();
       const rad = Math.max(0.22, 4 / s);
-      for (const m of this.markers) dot(p, m.xy[0], m.xy[1], rad);
+      for (const m of this.markers) dot(m.bubble ? warded : plain, m.xy[0], m.xy[1], rad);
       ctx.fillStyle = '#121216';
-      ctx.fill(p);
+      ctx.fill(plain);
+      ctx.fill(warded);
       ctx.strokeStyle = '#f5f5f5';
       ctx.lineWidth = 1.5 / s;
-      ctx.stroke(p);
+      ctx.stroke(plain);
+      // Features with their own bubble get a gold ring.
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,214,90,0.9)';
+      ctx.shadowBlur = 6 * (window.devicePixelRatio || 1);
+      ctx.strokeStyle = '#ffd65a';
+      ctx.lineWidth = 2.5 / s;
+      ctx.stroke(warded);
+      ctx.restore();
       if (s >= 22) {
         ctx.font = `700 ${10 / s}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
@@ -651,23 +763,20 @@ export class HexMap {
     }
 
     // Hover and selection.
-    if (layer === 'world') {
-      const g = this.regionGeom;
-      const ring = (pq, pr, color, w) => {
-        const [x, y] = hexToPixel(...clusterCenter(pq, pr, d.cluster_radius));
+    if (level > 0) {
+      const g = this.geom[level];
+      const ring = (q, r, color, w) => {
+        const [x, y] = hexToPixel(...layerCenter(q, r, d.layer_radii, level));
         const p = new Path2D();
         addPoly(p, x, y, g.outer);
         ctx.strokeStyle = color; ctx.lineWidth = w / s; ctx.stroke(p);
       };
-      if (this.hover) ring(...parentOf(...this.hover, d.cluster_radius), 'rgba(255,255,255,0.8)', 2);
-      if (this.selectedRegion) ring(...this.selectedRegion, '#6ee7ff', 3);
+      if (this.hover) ring(...ancestor(...this.hover, d.layer_radii, level), 'rgba(255,255,255,0.8)', 2);
+      if (this.selectedCell?.level === level) ring(this.selectedCell.q, this.selectedCell.r, '#6ee7ff', 3);
     } else {
       if (this.hover) {
         const p = new Path2D();
-        const radius = this.tool === 'paint' ? this.brush : 0;
-        for (const [q, r] of hexesWithin(...this.hover, radius)) {
-          if (this.inMap(q, r)) addHex(p, ...hexToPixel(q, r), 1);
-        }
+        for (const h of this._brushHexes(...this.hover)) addHex(p, ...hexToPixel(...h), 1);
         ctx.strokeStyle = 'rgba(255,255,255,0.85)';
         ctx.lineWidth = 2 / s;
         ctx.stroke(p);
@@ -680,6 +789,16 @@ export class HexMap {
         ctx.stroke(p);
       }
     }
+  }
+
+  _brushHexes(q, r) {
+    const radius = this.tool === 'paint' ? this.brush : 0;
+    const seen = new Map();
+    for (const [hq, hr] of hexesWithin(q, r, radius)) {
+      const c = this.canon(hq, hr);
+      if (c) seen.set(`${c[0]},${c[1]}`, c);
+    }
+    return [...seen.values()];
   }
 
   // --- input --------------------------------------------------------------------
@@ -706,7 +825,7 @@ export class HexMap {
         return;
       }
       if (!this.data || this.pointers.size > 2) return;
-      const paint = e.button === 0 && this.tool === 'paint' && this.currentLayer() === 'play';
+      const paint = e.button === 0 && this.tool === 'paint' && this.currentLevel() === 0;
       this.drag = { mode: paint ? 'paint' : 'pan', sx: e.offsetX, sy: e.offsetY, cam: { ...this.cam }, moved: false, painted: new Map() };
       if (paint) this._paintAt(e.offsetX, e.offsetY);
     });
@@ -757,9 +876,11 @@ export class HexMap {
 
     c.addEventListener('dblclick', (e) => {
       if (!this.data) return;
-      if (this.currentLayer() === 'world') {
-        this.zoomToRegion(...parentOf(...this.hexAt(e.offsetX, e.offsetY), this.data.cluster_radius));
-      } else if (this.tool !== 'paint') {
+      const level = this.currentLevel();
+      const h = this.hexAt(e.offsetX, e.offsetY);
+      if (level > 0 && h) {
+        this.zoomToCell(level, ...ancestor(...h, this.data.layer_radii, level));
+      } else if (level === 0 && this.tool !== 'paint') {
         const [x, y] = this.screenToWorld(e.offsetX, e.offsetY);
         this.flyTo(x, y, Math.min(120, this.cam.s * 2));
       }
@@ -768,15 +889,17 @@ export class HexMap {
 
   _updateHover(sx, sy) {
     if (!this.data) return;
-    const [q, r] = this.hexAt(sx, sy);
-    const inside = this.inMap(q, r);
-    const next = inside ? [q, r] : null;
+    const next = this.hexAt(sx, sy);
     if (String(next) !== String(this.hover)) {
       this.hover = next;
       if (next) {
+        const [q, r] = next;
         const [col, row] = axialToOffset(q, r);
-        const info = { q, r, col, row, layer: this.currentLayer() };
-        if (this.data.regions) info.region = parentOf(q, r, this.data.cluster_radius);
+        const level = this.currentLevel();
+        const info = { q, r, col, row, level, levelName: this.levelName(level), parents: [] };
+        for (let L = 1; L <= this.levelCount(); L++) {
+          info.parents.push({ level: L, name: this.levelName(L), hex: ancestor(q, r, this.data.layer_radii, L) });
+        }
         this.opts.onHover?.(info);
       } else {
         this.opts.onHover?.(null);
@@ -786,26 +909,28 @@ export class HexMap {
   }
 
   _click(sx, sy) {
-    const [q, r] = this.hexAt(sx, sy);
-    if (!this.inMap(q, r)) return;
-    if (this.currentLayer() === 'world') {
-      const [pq, pr] = parentOf(q, r, this.data.cluster_radius);
-      this.selectRegion(pq, pr);
-      this.opts.onRegionClick?.(pq, pr);
+    const h = this.hexAt(sx, sy);
+    if (!h) return;
+    const level = this.currentLevel();
+    if (level > 0) {
+      const [pq, pr] = ancestor(...h, this.data.layer_radii, level);
+      this.selectCell(level, pq, pr);
+      this.opts.onCellClick?.(level, pq, pr);
     } else {
-      this.select(q, r);
-      this.opts.onHexClick?.(q, r);
+      this.select(...h);
+      this.opts.onHexClick?.(...h);
     }
   }
 
   _paintAt(sx, sy) {
-    const [q, r] = this.hexAt(sx, sy);
+    const h = this.hexAt(sx, sy);
+    if (!h) return;
     const fresh = [];
-    for (const [hq, hr] of hexesWithin(q, r, this.brush)) {
-      const key = `${hq},${hr}`;
-      if (!this.inMap(hq, hr) || this.drag.painted.has(key)) continue;
-      this.drag.painted.set(key, [hq, hr]);
-      fresh.push([hq, hr]);
+    for (const [q, r] of this._brushHexes(...h)) {
+      const key = `${q},${r}`;
+      if (this.drag.painted.has(key)) continue;
+      this.drag.painted.set(key, [q, r]);
+      fresh.push([q, r]);
     }
     if (fresh.length) this.previewReveal(fresh, this.paintLevel);
   }

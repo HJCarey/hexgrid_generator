@@ -14,7 +14,11 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ## World rules the software must model
 
-- A fixed, planet-spanning **rift** (visible on the world layer).
+- A fixed, planet-spanning **rift** (visible on every layer). It's a great circle tilted steeply
+  from the equator: it skims past the north pole, angles south-east, rounds the south pole and
+  climbs back up on the far side of the world.
+- The world is a **globe**: the map wraps east–west (the poles don't wrap). It's drawn as an
+  equirectangular map (columns = longitude, rows = latitude).
 - **Portal storms** every 7–24 in-game days reshuffle all terrain not inside a protective
   **bubble**. Lore-wise chunks are rearranged; mechanically we simply regenerate.
 - **Bubbles** are centred on a magical artifact and have arbitrary shapes and sizes. Anything
@@ -55,11 +59,13 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ### Layered map
 
-- The world is a stack of **layers** at different scales (e.g. World → Region → Local).
+- The world is a stack of **layers**: Continent → Region → Play (→ Local, later).
 - The **play layer** (individual biome hexes) is the source of truth that storms act on.
-- **Coarser layers are aggregates**: a world-layer hex is a fixed group of play-layer hexes
-  (a "super-hex" of radius *k*, which tiles the plane). It displays a summary (dominant biome /
-  composition) and can carry its own name and notes.
+- **Coarser layers are aggregates**: a region is a fixed group of play hexes (a "super-hex" of
+  radius *k*, which tiles the plane), and a continent is a super-hex of regions. Radii are set
+  per world (default 3 and 2: 37 play hexes per region, 19 regions per continent). Each shows a
+  summary (dominant biome / composition) and can carry its own name and notes.
+- On a wrapping map, regions and continents are cut at the east–west seam (like the date line).
 - **Finer layers are generated on demand** when the GM zooms into a hex, seeded by the parent
   hex's biome and features, then saved.
 - Hex scale (miles per hex) is a per-layer setting, adjustable later.
@@ -79,7 +85,10 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 - v1: a storm regenerates the whole play layer at once, skipping protected hexes.
 - Later: storm front propagates outward from the rift (e.g. 5 hexes/day), configurable.
 - Each storm produces a new **epoch**; history is kept so the GM can see what used to be where.
-- Features in unprotected hexes leave with their hex (lore: teleported elsewhere on the planet).
+- A **feature can have its own bubble** (e.g. a settlement's ward). It stays in its hex through
+  storms, and the hex keeps its notes and reveal level, but the hex's terrain still changes
+  ("the terrain comes to the city"). Bubble *areas* (painted hex sets) keep their terrain too.
+- Other features in unprotected hexes leave with their hex (lore: teleported elsewhere on the planet).
   They go into a **displaced pool** the GM can hand-place from later ("the ruin suddenly
   returns"). Freshly arrived hexes get new features.
 - Unprotected hexes reset to `hidden` for players after a storm.
@@ -118,10 +127,9 @@ special: rift.
 
 ## Open questions
 
-- Large maps: with a 400×250 play layer, 37-hex regions make the world layer a busy mosaic.
-  Should region size scale up (radius 5 = 91 hexes), or should we add a third layer?
+- Polar distortion: on a flat map the poles are stretched across the full width. Do we want
+  anything special near the poles (e.g. treat the top/bottom rows as ice caps)?
 
-- Map edges: should the play layer wrap east–west (it's a planet), or is a flat rectangle fine?
 - Should players keep a stale "remembered" view of hexes after a storm, or do they reset to
   hidden (current default)?
 - Frontend framework/rendering library (leaning Svelte + PixiJS; decide at Milestone 3).
