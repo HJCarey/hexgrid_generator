@@ -104,6 +104,7 @@ GM tools:
 | `--weight BIOME=W` | Make a biome more or less common, e.g. `--weight ocean=0`. |
 | `--layers R1,R2` | Cluster radius of regions and continents (default `3,2`: 37-hex regions, 19-region continents). |
 | `--no-wrap` | Flat map that doesn't wrap east–west. |
+| `--rift-width MIN,MAX` | How wide the rift is, in hexes; it swells and narrows between these (default `7,10`). |
 | `--rift-tilt DEG` | Rift angle from the equator (0–90). Higher passes closer to the poles. Default: random 74–84. |
 | `--biomes FILE` | Use your own biome list. Copy `src/hexgen/data/biomes.toml` to start. |
 

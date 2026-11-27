@@ -208,10 +208,10 @@ def generate_rift(
     grid: Grid,
     rng: random.Random,
     inclination: float | None = None,
+    width: tuple[float, float] = (7, 10),
     wobble: float = 3.0,
-    thickness: float = 0.3,
 ) -> set[Hex]:
-    """The astral rift: a great circle around the planet, tilted steeply.
+    """The astral rift: a wide tear around the planet along a steeply tilted great circle.
 
     The map is treated as a globe in equirectangular projection: columns are
     longitude (0-360 degrees) and rows are latitude (north pole at the top).
@@ -220,8 +220,8 @@ def generate_rift(
     past the north pole, slants down to the south-east, rounds the south pole
     and climbs back up on the far side of the world.
 
-    wobble: random meander, in degrees of latitude.
-    thickness: chance per step of widening the rift by one hex.
+    width: (min, max) width of the tear in hexes; it swells and narrows along its length.
+    wobble: random meander of the centre line, in degrees of latitude.
     """
     inc = math.radians(inclination if inclination is not None else rng.uniform(74, 84))
     lon0 = rng.uniform(0, 2 * math.pi)
@@ -242,14 +242,26 @@ def generate_rift(
         path.extend(hex_line(prev, h)[1:] if prev is not None else [h])
         prev = h
 
+    # Widen the centre line. The width swells and narrows smoothly along the
+    # path (whole number of cycles, so it joins up seamlessly), with ragged edges.
+    lo, hi = sorted(width)
+    n = max(len(path), 1)
+    swell = [(rng.randint(2, 7), rng.uniform(0, 2 * math.pi)), (rng.randint(8, 19), rng.uniform(0, 2 * math.pi))]
     rift: set[Hex] = set()
-    for h in path:
+    for i, h in enumerate(path):
         c = grid.canon(h)
         if c is None:
             continue
-        rift.add(c)
-        if rng.random() < thickness:
-            rift.add(rng.choice(grid.neighbors(c)))
+        t = i / n * 2 * math.pi
+        mix = 0.5 + 0.35 * math.sin(swell[0][0] * t + swell[0][1]) + 0.15 * math.sin(swell[1][0] * t + swell[1][1])
+        radius = (lo + (hi - lo) * mix - 1) / 2  # a hexagon of radius r is 2r + 1 hexes across
+        r = max(0, int(radius))
+        rift |= grid.within(c, r)
+        # Fractional part (and some noise) nibbles into the next ring for ragged, in-between widths.
+        edge_chance = 0.15 + 0.7 * (radius - r)
+        for e in grid.within(c, r + 1):
+            if e not in rift and rng.random() < edge_chance:
+                rift.add(e)
     return rift
 
 
@@ -263,6 +275,7 @@ def create_world(
     rift: bool = True,
     wrap: bool = True,
     rift_tilt: float | None = None,
+    rift_width: tuple[float, float] = (7, 10),
 ) -> World:
     """Generate a brand new world."""
     params = params or GenParams()
@@ -270,7 +283,7 @@ def create_world(
     rng = random.Random(seed)
     grid = Grid(width, height, wrap)
     hexes = grid.hexes()
-    rift_hexes = generate_rift(grid, rng, inclination=rift_tilt) if rift else set()
+    rift_hexes = generate_rift(grid, rng, inclination=rift_tilt, width=rift_width) if rift else set()
     tiles = generate_biomes((h for h in hexes if h not in rift_hexes), biomes, params, rng, grid)
     cells = {h: HexCell(biome=biomes.rift if h in rift_hexes else tiles[h]) for h in hexes}
     return World(

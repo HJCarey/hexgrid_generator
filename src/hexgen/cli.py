@@ -48,6 +48,8 @@ def _add_gen_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rift-tilt", type=float, metavar="DEG",
                    help="rift angle from the equator, 0-90; higher passes closer to the poles "
                         "(default: random 74-84)")
+    p.add_argument("--rift-width", default="7,10", metavar="MIN,MAX",
+                   help="rift width in hexes; it swells and narrows between these (default 7,10)")
     p.add_argument("--biomes", type=Path, help="custom biome TOML file")
 
 
@@ -64,6 +66,11 @@ def _params(args: argparse.Namespace) -> GenParams:
         speckle=args.speckle,
         weight_overrides=overrides,
     )
+
+
+def _rift_width(args: argparse.Namespace) -> tuple[float, float]:
+    parts = [float(x) for x in args.rift_width.split(",")]
+    return (parts[0], parts[-1])
 
 
 def _radii(args: argparse.Namespace) -> list[int]:
@@ -98,7 +105,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     biomes = BiomeSet.load(args.biomes)
     world = create_world(args.width, args.height, biomes, _params(args), seed=args.seed,
                          layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
-                         rift_tilt=args.rift_tilt)
+                         rift_tilt=args.rift_tilt, rift_width=_rift_width(args))
     print(f"generated {args.width}x{args.height} world, seed {world.epoch_seed}")
     if args.output:
         save_world(world, args.output)
@@ -115,7 +122,7 @@ def cmd_sweep(args: argparse.Namespace) -> None:
     for seed in seeds:
         world = create_world(args.width, args.height, biomes, params, seed=seed,
                              layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
-                         rift_tilt=args.rift_tilt)
+                         rift_tilt=args.rift_tilt, rift_width=_rift_width(args))
         images.append((f"seed {seed}", render_play(world, size=args.hex_size, legend=False)))
     contact_sheet(images, columns=args.columns).save(args.png)
     print(f"{len(seeds)} worlds -> {args.png}")

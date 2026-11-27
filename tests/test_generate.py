@@ -77,6 +77,14 @@ def test_rift_is_a_steep_loop_around_the_globe(wrap):
     assert seen == rift
 
 
+def test_rift_is_wide():
+    grid = Grid(120, 70, wrap=True)
+    rift = generate_rift(grid, random.Random(5), width=(7, 10))
+    assert len(rift) > 120 * 6  # far more than a 1-hex line
+    narrow = generate_rift(grid, random.Random(5), width=(1, 1))
+    assert len(rift) > 5 * len(narrow)
+
+
 def test_regions_grow_across_the_wrap_seam(biomes):
     grid = Grid(30, 20, wrap=True)
     owner = grow_regions(set(grid.hexes()), GenParams(region_size=30), random.Random(4), grid)

@@ -29,7 +29,8 @@ def test_storm_keeps_protected_and_rift(world):
     for h in bubble.hexes | world.rift:
         assert world.cells[h].biome == before[h]
     changed = sum(1 for h, b in world.biome_map().items() if b != before[h])
-    assert changed > len(world.cells) // 3
+    free = len(world.cells) - len(bubble.hexes | world.rift)
+    assert changed > free // 3
     assert world.history[0].biomes == before
 
 

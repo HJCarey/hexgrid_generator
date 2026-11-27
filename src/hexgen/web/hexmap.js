@@ -451,6 +451,7 @@ export class HexMap {
             if (!c) continue;
             const [nc, nrow] = axialToOffset(...c);
             const j = nrow * d.width + nc;
+            if (d.tiles[i] === d.rift_index && d.tiles[j] === d.rift_index) continue;  // no borders inside the rift
             let level = 0;
             for (let L = levels; L >= 1; L--) if (keys[L - 1][i] !== keys[L - 1][j]) { level = L; break; }
             if (level) this.borderSegs[row].push([...edge(q, r, dir), level]);

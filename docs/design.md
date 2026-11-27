@@ -16,8 +16,10 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 - A fixed, planet-spanning **rift** (visible on every layer). It's a great circle tilted steeply
   from the equator: it skims past the north pole, angles south-east, rounds the south pole and
-  climbs back up on the far side of the world.
-- The world is a **globe**: the map wraps east–west (the poles don't wrap). It's drawn as an
+  climbs back up on the far side of the world. It's a wide tear (7–10 hexes by default, swelling
+  and narrowing) that's a real obstacle to cross.
+- The world is a **globe**: the map wraps east–west (the poles don't wrap). The poles are
+  ordinary terrain and get shuffled like everywhere else. It's drawn as an
   equirectangular map (columns = longitude, rows = latitude).
 - **Portal storms** every 7–24 in-game days reshuffle all terrain not inside a protective
   **bubble**. Lore-wise chunks are rearranged; mechanically we simply regenerate.
@@ -127,8 +129,6 @@ special: rift.
 
 ## Open questions
 
-- Polar distortion: on a flat map the poles are stretched across the full width. Do we want
-  anything special near the poles (e.g. treat the top/bottom rows as ice caps)?
 
 - Should players keep a stale "remembered" view of hexes after a storm, or do they reset to
   hidden (current default)?
