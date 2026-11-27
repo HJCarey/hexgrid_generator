@@ -8,7 +8,7 @@ comes later.
 
 ## Example output
 
-Generated with the commands in the quick tour below (seed 7):
+Seed 7, with two bubbles added and the area around one revealed to players:
 
 | GM play layer | World layer (37-hex clusters) |
 |---|---|
