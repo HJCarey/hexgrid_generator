@@ -17,7 +17,7 @@ import random
 from collections.abc import Iterable
 
 from .biomes import BiomeSet
-from .hexmath import Hex, axial_to_offset, offset_to_axial, rectangle
+from .hexmath import Hex, axial_to_offset, hexes_within, offset_to_axial, rectangle
 from .model import HexCell, World
 from .params import GenParams
 
@@ -55,12 +55,14 @@ def grow_regions(free: set[Hex], params: GenParams, rng: random.Random) -> dict[
     min_sep = max(1, int(math.sqrt(params.region_size) * 0.8))
 
     seeds: list[Hex] = []
+    blocked: set[Hex] = set()  # hexes closer than min_sep to an existing seed
     attempts = 0
     while len(seeds) < target and attempts < target * 30:
         attempts += 1
         h = rng.choice(ordered)
-        if all(h.distance(s) >= min_sep for s in seeds):
+        if h not in blocked:
             seeds.append(h)
+            blocked.update(hexes_within(h, min_sep - 1))
 
     # Every disconnected area (e.g. cut off by the rift) needs its own seed.
     for group in _components(free):

@@ -3,8 +3,8 @@
 Randomized hexgrid world maps for a D&D world reshaped by portal storms. Design notes live in
 [`docs/design.md`](docs/design.md).
 
-Current state: **Milestone 1**, the Python engine plus a command-line preview tool. The web UI
-comes later.
+Current state: the Python engine, a command-line preview tool, and a first version of the web
+app (GM view + player view with a pannable, zoomable map).
 
 ## Example output
 
@@ -57,6 +57,33 @@ uv run hexgen info world.json
 Hex coordinates are axial `Q,R`. To find them, render with
 `--hex-size 20 --coords` to label each hex.
 
+## The web app
+
+```bash
+uv run hexgen serve world.json
+```
+
+Then open <http://localhost:8000/gm> (you) and <http://localhost:8000/play> (players). To let other
+devices on your network connect, add `--host 0.0.0.0` and give players
+`http://<your-computer's-IP>:8000/play`. There is no login yet, so only do this on a network you trust.
+
+Map controls (both views):
+
+- **Scroll wheel / pinch**: zoom toward the cursor. **Drag**: pan. **Double-click**: zoom in.
+- `+` / `-` / `F` keys, or the buttons at top right: zoom in, zoom out, fit the map.
+- Zoomed out, the GM sees the **world layer** (one big hex per region). Zoom in, or double-click
+  a region, to reach the **play layer**. At high zoom, terrain icons appear.
+
+GM tools:
+
+- **Inspect**: click a hex to edit notes, features and visibility, or click a region in the world
+  layer to name it.
+- **Hide / Biome / Scouted**: paint what players can see (set the brush size with the slider).
+  Right-drag pans while painting. **Fog** darkens what players can't see.
+- **⚡ Storm**: runs a portal storm. Players' screens update live.
+
+![GM view while painting reveals](docs/images/web_gm_paint.png)
+
 ## Tuning the generator
 
 | Option | Effect |
@@ -83,5 +110,8 @@ src/hexgen/
   storm.py      portal storms
   serialize.py  save/load JSON
   render.py     PNG previews
+  views.py      what the GM sees vs. what players see (server-side filtering)
+  server.py     FastAPI web server + live updates
+  web/          browser code: hexmap.js (the map), gm.js, play.js, ui.js, style.css
   cli.py        the `hexgen` command
 ```

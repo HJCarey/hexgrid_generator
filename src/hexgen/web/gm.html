@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexgrid · GM</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Hexgrid · GM</h1>
+    <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span> · <a href="/play" target="_blank">Player view ↗</a></span>
+    <div class="group">
+      <span class="label">Layer</span>
+      <select id="layer">
+        <option value="auto">Auto</option>
+        <option value="world">World</option>
+        <option value="play">Play</option>
+      </select>
+    </div>
+    <div class="group">
+      <span class="label">Tool</span>
+      <div class="seg" id="tools">
+        <button data-tool="inspect" class="active" title="Click a hex to inspect it; drag to pan">Inspect</button>
+        <button data-tool="0" title="Paint: hide from players">Hide</button>
+        <button data-tool="1" title="Paint: players see the biome only">Biome</button>
+        <button data-tool="2" title="Paint: fully scouted">Scouted</button>
+      </div>
+      <label class="group" title="Brush radius in hexes"><span class="label">Brush</span>
+        <input type="range" id="brush" min="0" max="6" value="0"><span id="brush-val">0</span></label>
+    </div>
+    <label class="group"><input type="checkbox" id="fog" title="Darken what players can't see"> <span>Fog</span></label>
+    <label class="group"><input type="checkbox" id="clusters" checked title="Show world-layer region borders"> <span>Borders</span></label>
+    <button id="storm" class="danger" title="Reshuffle every unprotected hex">⚡ Storm</button>
+  </header>
+  <main>
+    <div id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="zoom">
+        <button id="zoom-in" title="Zoom in (+)">+</button>
+        <button id="zoom-out" title="Zoom out (-)">−</button>
+        <button id="zoom-fit" title="Fit map (F)">⤢</button>
+      </div>
+      <div id="status">Scroll to zoom · drag to pan</div>
+      <div id="legend"></div>
+    </div>
+    <aside id="panel"></aside>
+  </main>
+  <script type="module" src="/static/gm.js"></script>
+</body>
+</html>

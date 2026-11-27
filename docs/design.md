@@ -33,9 +33,13 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 - **Backend**: FastAPI (Python) serving a REST API + WebSockets for live updates (e.g. GM
   reveals a hex → players' maps update instantly). Hidden data is filtered **server-side**;
   the player client never receives it.
-- **Frontend**: browser app in TypeScript (Claude drives this part). Two routes: `/gm` and
-  `/play`.
-- **Persistence**: SQLite to start (single file, easy backups, fine for a handful of users).
+- **Frontend**: plain JavaScript modules served by FastAPI, with **no build step** (no Node
+  needed on either OS). The map is a custom HTML canvas renderer (`web/hexmap.js`): only visible
+  hexes are drawn, zoomed-out views use pre-rendered bitmaps, so 100k-hex maps stay smooth.
+  Two routes: `/gm` and `/play`. API is split into `/api/gm/...` and `/api/play/...` so auth can
+  later guard the GM prefix. We can move to TypeScript/a framework later if the UI outgrows this.
+- **Persistence**: the world JSON file, rewritten atomically after each change. Move to SQLite
+  when we need multiple worlds/campaigns or history gets large.
 - Runs anywhere Python runs (Ubuntu, Windows, a home server). Hosting/exposure to the internet
   is deferred.
 
@@ -96,11 +100,14 @@ special: rift.
 ## Milestones
 
 1. ✅ **Engine + preview CLI** — hex math, layers, biome generation, render to PNG for tuning.
-2. 🟡 **Storms, bubbles, epochs, persistence** — still CLI-driven. Storms, bubbles, epochs,
-   displaced pool and JSON save/load are done; SQLite comes with the backend.
-3. **Backend + GM UI** — view/zoom layers, regenerate draft, paint biomes, draw bubbles,
-   publish.
-4. **Player UI** — login, per-player visibility, live updates.
+2. ✅ **Storms, bubbles, epochs, persistence** — storms, bubbles, epochs, displaced pool,
+   JSON save/load.
+3. 🟡 **Backend + GM UI** — done: pan/zoom map with automatic world/play layer switching, hex and
+   region inspector, notes, features, reveal painting, displaced pool, storm button.
+   To do: generate/re-roll a draft world with live settings and publish it, paint biomes, draw
+   bubbles, multiple saved worlds.
+4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
+   To do: login.
 5. **Features & random tables.**
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
@@ -110,6 +117,9 @@ special: rift.
 - In-game calendar and storm countdown — the GM triggers storms manually.
 
 ## Open questions
+
+- Large maps: with a 400×250 play layer, 37-hex regions make the world layer a busy mosaic.
+  Should region size scale up (radius 5 = 91 hexes), or should we add a third layer?
 
 - Map edges: should the play layer wrap east–west (it's a planet), or is a flat rectangle fine?
 - Should players keep a stale "remembered" view of hexes after a storm, or do they reset to

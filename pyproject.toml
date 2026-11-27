@@ -5,7 +5,9 @@ description = "Randomized, storm-shuffled hexgrid world maps for D&D"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.165.0",
     "pillow>=10.1",
+    "uvicorn[standard]>=0.54.0",
 ]
 
 [project.scripts]
@@ -13,6 +15,7 @@ hexgen = "hexgen.cli:main"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=8",
 ]
 

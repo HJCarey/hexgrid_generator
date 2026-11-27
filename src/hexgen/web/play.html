@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexgrid</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Hexgrid</h1>
+    <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span></span>
+  </header>
+  <main>
+    <div id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="zoom">
+        <button id="zoom-in" title="Zoom in (+)">+</button>
+        <button id="zoom-out" title="Zoom out (-)">−</button>
+        <button id="zoom-fit" title="Fit map (F)">⤢</button>
+      </div>
+      <div id="status">Scroll or pinch to zoom · drag to pan</div>
+      <div id="legend"></div>
+    </div>
+    <aside id="panel"></aside>
+  </main>
+  <script type="module" src="/static/play.js"></script>
+</body>
+</html>

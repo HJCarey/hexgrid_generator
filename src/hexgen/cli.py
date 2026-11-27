@@ -176,6 +176,17 @@ def cmd_info(args: argparse.Namespace) -> None:
               f"(epoch {d.epoch})")
 
 
+def cmd_serve(args: argparse.Namespace) -> None:
+    from .server import serve
+
+    shown = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
+    print(f"GM view:     http://{shown}:{args.port}/gm")
+    print(f"Player view: http://{shown}:{args.port}/play")
+    if args.host == "0.0.0.0":
+        print("Listening on all network interfaces: other devices can use this computer's IP address.")
+    serve(args.world, host=args.host, port=args.port)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hexgen", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -236,6 +247,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--public", default="")
     p.add_argument("--private", default="")
     p.set_defaults(func=cmd_feature)
+
+    p = sub.add_parser("serve", help="run the web app (GM + player views) for a saved world")
+    p.add_argument("world", type=Path)
+    p.add_argument("--host", default="127.0.0.1",
+                   help="127.0.0.1 = this computer only (default); 0.0.0.0 = your whole network")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("info", help="summarize a saved world")
     p.add_argument("world", type=Path)
