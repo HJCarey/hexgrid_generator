@@ -17,9 +17,10 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 - A fixed, planet-spanning **rift** (visible on the world layer).
 - **Portal storms** every 7–24 in-game days reshuffle all terrain not inside a protective
   **bubble**. Lore-wise chunks are rearranged; mechanically we simply regenerate.
-- **Bubbles** have arbitrary shapes and sizes (set by the GM), usually covering a settlement's
-  territory. Everything inside is anchored and unchanged by storms. Borders are allowed to be
-  jarring.
+- **Bubbles** are centred on a magical artifact and have arbitrary shapes and sizes. Anything
+  inside is immune to the storm. Mechanically a bubble is **a set of hexes the GM paints**;
+  those hexes keep their biome and features. Borders are allowed to be jarring ("the terrain
+  comes to the city").
 - Biomes form **large contiguous regions** with some variability.
 - Distance from the rift has no effect on storm behaviour.
 
@@ -41,10 +42,12 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 ### Hex model
 
 - Axial coordinates `(q, r)` (see Red Blob Games' hex grid guide).
-- Each hex holds: biome, a list of **features**, public notes, private notes, visibility state,
+- Each hex holds: biome, a list of **features**, public notes, private notes, a reveal level,
   and whether it is protected by a bubble.
-- Visibility states: `hidden`, `visible`, `remembered` (players saw it before the last storm;
-  their map may now be out of date).
+- Two audiences only: **GM** (sees everything) and **players** (share one view).
+- Reveal level per hex: `hidden` → `biome` (players see the terrain type only, e.g. hexes seen
+  from a distance) → `full` (scouted: public notes and revealed features are visible).
+  Each feature also has its own revealed flag.
 
 ### Layered map
 
@@ -72,6 +75,10 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 - v1: a storm regenerates the whole play layer at once, skipping protected hexes.
 - Later: storm front propagates outward from the rift (e.g. 5 hexes/day), configurable.
 - Each storm produces a new **epoch**; history is kept so the GM can see what used to be where.
+- Features in unprotected hexes leave with their hex (lore: teleported elsewhere on the planet).
+  They go into a **displaced pool** the GM can hand-place from later ("the ruin suddenly
+  returns"). Freshly arrived hexes get new features.
+- Unprotected hexes reset to `hidden` for players after a storm.
 
 ### Biomes (starting list, will change)
 
@@ -88,8 +95,9 @@ special: rift.
 
 ## Milestones
 
-1. **Engine + preview CLI** — hex math, layers, biome generation, render to PNG for tuning.
-2. **Storms, bubbles, epochs, persistence** — still CLI-driven.
+1. ✅ **Engine + preview CLI** — hex math, layers, biome generation, render to PNG for tuning.
+2. 🟡 **Storms, bubbles, epochs, persistence** — still CLI-driven. Storms, bubbles, epochs,
+   displaced pool and JSON save/load are done; SQLite comes with the backend.
 3. **Backend + GM UI** — view/zoom layers, regenerate draft, paint biomes, draw bubbles,
    publish.
 4. **Player UI** — login, per-player visibility, live updates.
@@ -97,13 +105,13 @@ special: rift.
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
 
+## Out of scope (for now)
+
+- In-game calendar and storm countdown — the GM triggers storms manually.
+
 ## Open questions
 
-- Bubble borders: when a bubble covers a city's territory, does the city's own hex change,
-  or does everything inside the bubble (city included) stay put?
-- Is revealed information shared by the whole party, or tracked per player (e.g. a scout who
-  went ahead alone)?
-- What happens to features in unprotected hexes during a storm: wiped, or can some (wandering
-  groups) survive and get relocated?
-- Should the app track the in-game calendar and roll the 7–24 day storm countdown?
+- Map edges: should the play layer wrap east–west (it's a planet), or is a flat rectangle fine?
+- Should players keep a stale "remembered" view of hexes after a storm, or do they reset to
+  hidden (current default)?
 - Frontend framework/rendering library (leaning Svelte + PixiJS; decide at Milestone 3).

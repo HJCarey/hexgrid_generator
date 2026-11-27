@@ -1,0 +1,95 @@
+import pytest
+
+from hexgen.biomes import BiomeSet
+from hexgen.cli import main
+from hexgen.generate import create_world
+from hexgen.hexmath import Hex, hexes_within
+from hexgen.model import Feature, Reveal
+from hexgen.render import render_play, render_world
+from hexgen.serialize import load_world, save_world, world_from_dict, world_to_dict
+from hexgen.storm import run_storm
+
+
+@pytest.fixture
+def world():
+    return create_world(30, 20, BiomeSet.load(), seed=42)
+
+
+def _land(world, h):
+    return h in world.cells and h not in world.rift
+
+
+def test_storm_keeps_protected_and_rift(world):
+    center = next(h for h in sorted(world.cells) if _land(world, h) and h.r == 3)
+    bubble = world.add_bubble("Haven", set(hexes_within(center, 2)))
+    before = world.biome_map()
+    report = run_storm(world, seed=1)
+
+    assert report.epoch == 1 and world.epoch == 1
+    for h in bubble.hexes | world.rift:
+        assert world.cells[h].biome == before[h]
+    changed = sum(1 for h, b in world.biome_map().items() if b != before[h])
+    assert changed > len(world.cells) // 3
+    assert world.history[0].biomes == before
+
+
+def test_storm_displaces_features_and_hides_hexes(world):
+    inside, outside = sorted(h for h in world.cells if _land(world, h))[:2]
+    world.add_bubble("Haven", {inside})
+    world.add_feature(inside, Feature(kind="settlement", name="Haven"))
+    world.add_feature(outside, Feature(kind="ruin", name="Spire", revealed=True))
+    world.cells[inside].reveal = Reveal.FULL
+    world.cells[outside].reveal = Reveal.FULL
+
+    run_storm(world, seed=2)
+
+    assert [f.name for f in world.cells[inside].features] == ["Haven"]
+    assert world.cells[inside].reveal == Reveal.FULL
+    assert world.cells[outside].features == []
+    assert world.cells[outside].reveal == Reveal.HIDDEN
+    assert len(world.displaced) == 1
+    entry = world.displaced[0]
+    assert entry.feature.name == "Spire" and entry.from_hex == outside and not entry.feature.revealed
+
+    world.place_displaced(0, inside)
+    assert world.displaced == []
+    assert "Spire" in [f.name for f in world.cells[inside].features]
+
+
+def test_save_load_round_trip(world, tmp_path):
+    h = next(iter(world.cells))
+    world.add_bubble("Haven", {h})
+    world.add_feature(h, Feature(kind="lair", name="Den", private_text="owlbear"))
+    world.cells[h].reveal = Reveal.BIOME
+    run_storm(world, seed=3)
+
+    path = tmp_path / "w.json"
+    save_world(world, path)
+    loaded = load_world(path)
+    assert world_to_dict(loaded) == world_to_dict(world)
+    assert loaded.cells[h].features[0].private_text == "owlbear"
+    assert world_to_dict(world_from_dict(world_to_dict(world))) == world_to_dict(world)
+
+
+def test_render_smoke(world):
+    world.cells[Hex(0, 0)].reveal = Reveal.BIOME
+    assert render_play(world, size=6).size[0] > 0
+    assert render_play(world, size=6, view="player").size[0] > 0
+    assert render_world(world, size=6).size[0] > 0
+
+
+def test_cli_end_to_end(tmp_path, capsys):
+    w = tmp_path / "w.json"
+    main(["generate", "--width", "20", "--height", "12", "--seed", "1", "-o", str(w),
+          "--png", str(tmp_path / "p.png"), "--world-png", str(tmp_path / "wl.png")])
+    main(["bubble", str(w), "--name", "Haven", "--center", "5,2", "--radius", "1"])
+    main(["feature", str(w), "--at", "10,0", "--kind", "ruin", "--name", "Spire"])
+    main(["reveal", str(w), "--center", "5,2", "--radius", "3", "--level", "biome"])
+    main(["storm", str(w), "--seed", "4", "--player-png", str(tmp_path / "pl.png")])
+    main(["sweep", "--width", "12", "--height", "8", "--count", "2", "--seed", "1",
+          "--png", str(tmp_path / "s.png")])
+    main(["info", str(w)])
+    out = capsys.readouterr().out
+    assert "bubble 'Haven'" in out
+    for name in ["p.png", "wl.png", "pl.png", "s.png"]:
+        assert (tmp_path / name).exists()

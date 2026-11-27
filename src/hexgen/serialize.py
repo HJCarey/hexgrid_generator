@@ -1,0 +1,129 @@
+"""Save and load worlds as JSON."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from .biomes import BiomeSet
+from .hexmath import Hex
+from .model import (
+    Bubble,
+    DisplacedFeature,
+    EpochRecord,
+    Feature,
+    HexCell,
+    RegionInfo,
+    Reveal,
+    World,
+)
+from .params import GenParams
+
+FORMAT_VERSION = 1
+
+
+def _feature_to_dict(f: Feature) -> dict[str, Any]:
+    return {
+        "id": f.id,
+        "kind": f.kind,
+        "name": f.name,
+        "public_text": f.public_text,
+        "private_text": f.private_text,
+        "revealed": f.revealed,
+    }
+
+
+def _feature_from_dict(d: dict[str, Any]) -> Feature:
+    return Feature(**d)
+
+
+def world_to_dict(world: World) -> dict[str, Any]:
+    return {
+        "format_version": FORMAT_VERSION,
+        "width": world.width,
+        "height": world.height,
+        "cluster_radius": world.cluster_radius,
+        "play_scale_miles": world.play_scale_miles,
+        "epoch": world.epoch,
+        "epoch_seed": world.epoch_seed,
+        "gen_params": world.gen_params.to_dict(),
+        "biomes": world.biomes.to_dict(),
+        "rift": sorted(h.key() for h in world.rift),
+        "cells": {
+            h.key(): {
+                "biome": c.biome,
+                "reveal": c.reveal.value,
+                "public_notes": c.public_notes,
+                "private_notes": c.private_notes,
+                "features": [_feature_to_dict(f) for f in c.features],
+            }
+            for h, c in sorted(world.cells.items())
+        },
+        "bubbles": [
+            {"id": b.id, "name": b.name, "hexes": sorted(h.key() for h in b.hexes)}
+            for b in world.bubbles.values()
+        ],
+        "regions": {
+            h.key(): {"name": r.name, "public_notes": r.public_notes, "private_notes": r.private_notes}
+            for h, r in world.regions.items()
+        },
+        "displaced": [
+            {"feature": _feature_to_dict(d.feature), "from_hex": d.from_hex.key(), "epoch": d.epoch}
+            for d in world.displaced
+        ],
+        "history": [
+            {"epoch": e.epoch, "seed": e.seed, "biomes": {h.key(): b for h, b in sorted(e.biomes.items())}}
+            for e in world.history
+        ],
+    }
+
+
+def world_from_dict(data: dict[str, Any]) -> World:
+    version = data.get("format_version")
+    if version != FORMAT_VERSION:
+        raise ValueError(f"unsupported world format version: {version}")
+    cells = {
+        Hex.parse(k): HexCell(
+            biome=c["biome"],
+            reveal=Reveal(c.get("reveal", "hidden")),
+            public_notes=c.get("public_notes", ""),
+            private_notes=c.get("private_notes", ""),
+            features=[_feature_from_dict(f) for f in c.get("features", [])],
+        )
+        for k, c in data["cells"].items()
+    }
+    bubbles = {
+        b["id"]: Bubble(name=b["name"], hexes={Hex.parse(h) for h in b["hexes"]}, id=b["id"])
+        for b in data.get("bubbles", [])
+    }
+    return World(
+        width=data["width"],
+        height=data["height"],
+        biomes=BiomeSet.from_dict(data["biomes"]),
+        cells=cells,
+        rift={Hex.parse(h) for h in data.get("rift", [])},
+        gen_params=GenParams.from_dict(data.get("gen_params", {})),
+        cluster_radius=data.get("cluster_radius", 3),
+        play_scale_miles=data.get("play_scale_miles", 6.0),
+        epoch=data.get("epoch", 0),
+        epoch_seed=data.get("epoch_seed", 0),
+        bubbles=bubbles,
+        regions={Hex.parse(k): RegionInfo(**r) for k, r in data.get("regions", {}).items()},
+        displaced=[
+            DisplacedFeature(_feature_from_dict(d["feature"]), Hex.parse(d["from_hex"]), d["epoch"])
+            for d in data.get("displaced", [])
+        ],
+        history=[
+            EpochRecord(e["epoch"], e["seed"], {Hex.parse(k): b for k, b in e["biomes"].items()})
+            for e in data.get("history", [])
+        ],
+    )
+
+
+def save_world(world: World, path: str | Path) -> None:
+    Path(path).write_text(json.dumps(world_to_dict(world), indent=1), encoding="utf-8")
+
+
+def load_world(path: str | Path) -> World:
+    return world_from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
