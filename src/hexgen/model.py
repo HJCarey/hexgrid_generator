@@ -8,7 +8,7 @@ from enum import StrEnum
 
 from .biomes import BiomeSet
 from .hexmath import Grid, Hex
-from .params import GenParams
+from .params import GenParams, RiftParams
 
 
 def new_id() -> str:
@@ -92,6 +92,8 @@ class World:
     cells: dict[Hex, HexCell]
     rift: set[Hex] = field(default_factory=set)
     gen_params: GenParams = field(default_factory=GenParams)
+    # How the rift was generated (kept so the world builder can start from it).
+    rift_params: RiftParams = field(default_factory=RiftParams)
     # Cluster radius of each layer above the play layer: [regions, continents].
     layer_radii: list[int] = field(default_factory=lambda: [3, 2])
     # Wrap east-west like a globe.

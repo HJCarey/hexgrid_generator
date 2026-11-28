@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from .biomes import BiomeSet
 from .hexmath import SQRT3, Grid, Hex, from_pixel, hex_line, hexes_within
 from .model import HexCell, World
-from .params import GenParams
+from .params import GenParams, RiftParams
 
 
 def new_seed() -> int:
@@ -204,62 +204,50 @@ def generate_biomes(
     return tiles
 
 
-def generate_rift(
-    grid: Grid,
-    rng: random.Random,
-    inclination: float | None = None,
-    width: tuple[float, float] = (7, 10),
-    wobble: float = 3.0,
-) -> set[Hex]:
-    """The astral rift: a wide tear around the planet along a steeply tilted great circle.
+def generate_rift(grid: Grid, rng: random.Random, params: RiftParams | None = None) -> set[Hex]:
+    """The astral rift: a wide tear from the north edge of the map to the south edge.
 
-    The map is treated as a globe in equirectangular projection: columns are
-    longitude (0-360 degrees) and rows are latitude (north pole at the top).
-    A great circle tilted `inclination` degrees from the equator passes close
-    to both poles. On the flat map it shows up as a steep S-curve: it skims
-    past the north pole, slants down to the south-east, rounds the south pole
-    and climbs back up on the far side of the world.
-
-    width: (min, max) width of the tear in hexes; it swells and narrows along its length.
-    wobble: random meander of the centre line, in degrees of latitude.
+    It splits the world into east and west. The centre line leans by
+    `params.angle` degrees from vertical, crosses the middle of the map at
+    `params.position` (a fraction of the width), and meanders a little. The
+    tear swells and narrows between `width_min` and `width_max` hexes, with
+    ragged edges. On a wrapping map it can cross the east-west seam.
     """
-    inc = math.radians(inclination if inclination is not None else rng.uniform(74, 84))
-    lon0 = rng.uniform(0, 2 * math.pi)
-    # Integer frequencies keep the meander seamless across the east-west wrap.
-    waves = [(math.radians(rng.uniform(0.5, 1.0) * wobble), rng.randint(2, 6), rng.uniform(0, 2 * math.pi))
-             for _ in range(3)]
-    samples = grid.width * 12
+    params = params or RiftParams()
+    angle = math.radians(max(-75.0, min(75.0, params.angle)))
+    map_w = SQRT3 * grid.width
+    map_h = 1.5 * (grid.height - 1)
+    mid_x = params.position * map_w
+    mid_y = map_h / 2
+    # Meander: a few gentle waves along the length, total amplitude ~= wobble hexes.
+    waves = []
+    for _ in range(3):
+        waves.append((rng.uniform(0.2, 0.5) * params.wobble * SQRT3, rng.uniform(0.6, 3.5), rng.uniform(0, 2 * math.pi)))
+
     path: list[Hex] = []
     prev: Hex | None = None
-    for i in range(samples + 1):
-        lon = 2 * math.pi * i / samples
-        lat = math.atan(math.tan(inc) * math.sin(lon - lon0))
-        lat += sum(a * math.sin(f * lon + p) for a, f, p in waves)
-        lat = max(-math.pi / 2, min(math.pi / 2, lat))
-        col = lon / (2 * math.pi) * grid.width
-        row = (math.pi / 2 - lat) / math.pi * (grid.height - 1)
-        h = from_pixel(SQRT3 * col, 1.5 * row, 1.0)
+    y = -3.0
+    while y <= map_h + 3.0:
+        t = y / max(map_h, 1)
+        x = mid_x + math.tan(angle) * (y - mid_y) + sum(a * math.sin(2 * math.pi * f * t + p) for a, f, p in waves)
+        h = from_pixel(x, y, 1.0)
         path.extend(hex_line(prev, h)[1:] if prev is not None else [h])
         prev = h
+        y += 0.4
 
-    # Widen the centre line. The width swells and narrows smoothly along the
-    # path (whole number of cycles, so it joins up seamlessly), with ragged edges.
-    lo, hi = sorted(width)
+    # Widen the centre line, swelling and narrowing along its length, with ragged edges.
+    lo, hi = sorted((params.width_min, params.width_max))
     n = max(len(path), 1)
-    swell = [(rng.randint(2, 7), rng.uniform(0, 2 * math.pi)), (rng.randint(8, 19), rng.uniform(0, 2 * math.pi))]
+    swell = [(rng.uniform(1, 3), rng.uniform(0, 2 * math.pi)), (rng.uniform(4, 9), rng.uniform(0, 2 * math.pi))]
     rift: set[Hex] = set()
     for i, h in enumerate(path):
-        c = grid.canon(h)
-        if c is None:
-            continue
         t = i / n * 2 * math.pi
         mix = 0.5 + 0.35 * math.sin(swell[0][0] * t + swell[0][1]) + 0.15 * math.sin(swell[1][0] * t + swell[1][1])
-        radius = (lo + (hi - lo) * mix - 1) / 2  # a hexagon of radius r is 2r + 1 hexes across
-        r = max(0, int(radius))
-        rift |= grid.within(c, r)
-        # Fractional part (and some noise) nibbles into the next ring for ragged, in-between widths.
+        radius = max(0.0, (lo + (hi - lo) * mix - 1) / 2)  # a hexagon of radius r is 2r + 1 hexes across
+        r = int(radius)
+        rift |= grid.within(h, r)
         edge_chance = 0.15 + 0.7 * (radius - r)
-        for e in grid.within(c, r + 1):
+        for e in grid.within(h, r + 1):
             if e not in rift and rng.random() < edge_chance:
                 rift.add(e)
     return rift
@@ -272,18 +260,17 @@ def create_world(
     params: GenParams | None = None,
     seed: int | None = None,
     layer_radii: list[int] | None = None,
-    rift: bool = True,
+    rift: bool | RiftParams = True,
     wrap: bool = True,
-    rift_tilt: float | None = None,
-    rift_width: tuple[float, float] = (7, 10),
 ) -> World:
-    """Generate a brand new world."""
+    """Generate a brand new world. `rift` is False for no rift, or a RiftParams."""
     params = params or GenParams()
+    rift_params = rift if isinstance(rift, RiftParams) else RiftParams(enabled=bool(rift))
     seed = new_seed() if seed is None else seed
     rng = random.Random(seed)
     grid = Grid(width, height, wrap)
     hexes = grid.hexes()
-    rift_hexes = generate_rift(grid, rng, inclination=rift_tilt, width=rift_width) if rift else set()
+    rift_hexes = generate_rift(grid, rng, rift_params) if rift_params.enabled else set()
     tiles = generate_biomes((h for h in hexes if h not in rift_hexes), biomes, params, rng, grid)
     cells = {h: HexCell(biome=biomes.rift if h in rift_hexes else tiles[h]) for h in hexes}
     return World(
@@ -293,6 +280,7 @@ def create_world(
         cells=cells,
         rift=rift_hexes,
         gen_params=params,
+        rift_params=rift_params,
         layer_radii=list(layer_radii or [3, 2]),
         wrap=wrap,
         epoch_seed=seed,

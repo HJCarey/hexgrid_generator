@@ -29,3 +29,29 @@ class GenParams:
     def from_dict(cls, data: dict[str, Any]) -> GenParams:
         known = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in data.items() if k in known})
+
+
+@dataclass
+class RiftParams:
+    """Shape of the astral rift. It runs from the top (north) edge of the map to
+    the bottom (south) edge, splitting the world into east and west."""
+
+    enabled: bool = True
+    # Lean from straight down, in degrees. Positive slants south-east (the
+    # bottom end is further east than the top); negative slants south-west.
+    angle: float = 20.0
+    # Where it crosses the middle of the map, as a fraction of the width (0-1).
+    position: float = 0.5
+    # Width in hexes; it swells and narrows between these along its length.
+    width_min: float = 7.0
+    width_max: float = 10.0
+    # How much the centre line meanders, in hexes.
+    wobble: float = 3.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RiftParams:
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})

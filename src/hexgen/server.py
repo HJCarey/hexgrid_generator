@@ -4,6 +4,10 @@ Routes under /api/gm/ are for the GM; routes under /api/play/ are for players
 and only ever return player-filtered data (see views.py). There is no login
 yet: anyone who can reach the server can open /gm. Add auth before exposing
 this beyond your own network.
+
+Live updates go over two WebSockets, /ws/gm and /ws/play. Small edits (reveals,
+notes, features) send just the changed hexes, filtered separately for each
+audience; big changes (storms, a new world) tell browsers to reload.
 """
 
 from __future__ import annotations
@@ -11,7 +15,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -20,45 +28,86 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from .generate import create_world, new_seed
 from .hexmath import Hex
 from .model import Feature, RegionInfo, Reveal, World
+from .params import GenParams, RiftParams
 from .serialize import load_world, world_to_dict
 from .storm import run_storm
-from .views import hex_payload, layer_cell_payload, world_payload
+from .views import cell_patch, hex_payload, layer_cell_payload, world_payload
 
 STATIC_DIR = Path(str(resources.files("hexgen") / "web"))
+SAVE_DELAY = 1.0  # seconds; bursts of edits are saved together
 
 
 class WorldStore:
-    """Holds the live world in memory, saves it after each change, and tells
-    connected browsers to refresh."""
+    """Holds the live world in memory, saves it shortly after changes, and
+    pushes updates to connected browsers."""
 
     def __init__(self, path: Path):
         self.path = path
         self.world: World = load_world(path)
+        self.draft: World | None = None  # world builder preview, not visible to players
         self.lock = asyncio.Lock()
-        self.clients: set[WebSocket] = set()
+        self.clients: dict[str, set[WebSocket]] = {"gm": set(), "play": set()}
+        self._save_task: asyncio.Task | None = None
+        self._dirty = False
 
-    def save(self) -> None:
-        data = json.dumps(world_to_dict(self.world), indent=1)
+    # --- saving ---------------------------------------------------------------
+
+    def _write(self, data: dict[str, Any]) -> None:
+        text = json.dumps(data, separators=(",", ":"))
         # Write to a temp file then swap it in, so a crash never leaves half a file.
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".hexgen-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(data)
+            f.write(text)
         os.replace(tmp, self.path)
 
-    async def changed(self) -> None:
-        await run_in_threadpool(self.save)
+    def save_now(self) -> None:
+        self._write(world_to_dict(self.world))
+        self._dirty = False
+
+    def schedule_save(self) -> None:
+        """Save soon, in the background. Many quick edits become one save."""
+        self._dirty = True
+        if self._save_task is None or self._save_task.done():
+            self._save_task = asyncio.create_task(self._save_later())
+
+    async def _save_later(self) -> None:
+        await asyncio.sleep(SAVE_DELAY)
+        async with self.lock:
+            if not self._dirty:
+                return
+            data = await run_in_threadpool(world_to_dict, self.world)
+            self._dirty = False
+        await run_in_threadpool(self._write, data)
+
+    def flush(self) -> None:
+        if self._dirty:
+            self.save_now()
+
+    # --- pushing updates ------------------------------------------------------
+
+    async def send(self, audience: str, message: dict[str, Any]) -> None:
         dead = []
-        for ws in self.clients:
+        for ws in list(self.clients[audience]):
             try:
-                await ws.send_json({"type": "changed", "epoch": self.world.epoch})
+                await ws.send_json(message)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.clients.discard(ws)
+            self.clients[audience].discard(ws)
+
+    async def push_cells(self, hexes: list[Hex]) -> None:
+        """Send changed hexes to everyone, filtered per audience."""
+        await self.send("gm", {"type": "cells", "cells": cell_patch(self.world, hexes, player=False)})
+        await self.send("play", {"type": "cells", "cells": cell_patch(self.world, hexes, player=True)})
+
+    async def push_reload(self) -> None:
+        for audience in self.clients:
+            await self.send(audience, {"type": "reload", "epoch": self.world.epoch})
 
 
 # --- request bodies ---------------------------------------------------------
@@ -106,9 +155,37 @@ class StormBody(BaseModel):
     seed: int | None = None
 
 
+class BuilderBody(BaseModel):
+    width: int = Field(ge=8, le=500)
+    height: int = Field(ge=8, le=400)
+    seed: int | None = None
+    wrap: bool = True
+    layers: list[int] = Field(default_factory=lambda: [3, 2], min_length=1, max_length=3)
+    gen: dict[str, Any] = Field(default_factory=dict)
+    rift: dict[str, Any] = Field(default_factory=dict)
+
+
+class StormSettingsBody(BaseModel):
+    gen: dict[str, Any]
+
+
+def world_payload_displaced(world: World) -> list[dict[str, Any]]:
+    return [
+        {"index": i, "kind": d.feature.kind, "name": d.feature.name,
+         "from": [d.from_hex.q, d.from_hex.r], "epoch": d.epoch}
+        for i, d in enumerate(world.displaced)
+    ]
+
+
 def create_app(world_path: str | Path) -> FastAPI:
     store = WorldStore(Path(world_path))
-    app = FastAPI(title="Hexgrid Generator")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        store.flush()  # don't lose edits made in the last second before shutdown
+
+    app = FastAPI(title="Hexgrid Generator", lifespan=lifespan)
     app.state.store = store
 
     def cell_hex(q: int, r: int) -> Hex:
@@ -163,37 +240,45 @@ def create_app(world_path: str | Path) -> FastAPI:
     @app.patch("/api/gm/hex/{q}/{r}")
     async def gm_update_hex(q: int, r: int, body: NotesBody) -> dict[str, Any]:
         async with store.lock:
-            cell = store.world.cells[cell_hex(q, r)]
+            h = cell_hex(q, r)
+            cell = store.world.cells[h]
             if body.public_notes is not None:
                 cell.public_notes = body.public_notes
             if body.private_notes is not None:
                 cell.private_notes = body.private_notes
-            await store.changed()
-            return hex_payload(store.world, Hex(q, r), player=False)
+            store.schedule_save()
+        await store.push_cells([h])
+        return hex_payload(store.world, h, player=False)
 
     @app.post("/api/gm/reveal")
     async def gm_reveal(body: RevealBody) -> dict[str, int]:
         async with store.lock:
-            count = 0
+            changed: list[Hex] = []
+            features = 0
             for q, r in body.hexes:
-                cell = store.world.cells.get(Hex(q, r))
+                h = Hex(q, r)
+                cell = store.world.cells.get(h)
                 if cell is None:
                     continue
                 cell.reveal = body.level
                 if body.features and body.level == Reveal.FULL:
                     for f in cell.features:
-                        f.revealed = True
-                count += 1
-            await store.changed()
-            return {"updated": count}
+                        if not f.revealed:
+                            f.revealed = True
+                            features += 1
+                changed.append(h)
+            store.schedule_save()
+        await store.push_cells(changed)
+        return {"updated": len(changed), "features_revealed": features}
 
     @app.post("/api/gm/hex/{q}/{r}/features")
     async def gm_add_feature(q: int, r: int, body: NewFeatureBody) -> dict[str, Any]:
         async with store.lock:
             h = cell_hex(q, r)
             store.world.add_feature(h, Feature(**body.model_dump()))
-            await store.changed()
-            return hex_payload(store.world, h, player=False)
+            store.schedule_save()
+        await store.push_cells([h])
+        return hex_payload(store.world, h, player=False)
 
     @app.patch("/api/gm/features/{fid}")
     async def gm_update_feature(fid: str, body: FeatureUpdateBody) -> dict[str, Any]:
@@ -201,16 +286,18 @@ def create_app(world_path: str | Path) -> FastAPI:
             h, f = find_feature(fid)
             for key, value in body.model_dump(exclude_none=True).items():
                 setattr(f, key, value)
-            await store.changed()
-            return hex_payload(store.world, h, player=False)
+            store.schedule_save()
+        await store.push_cells([h])
+        return hex_payload(store.world, h, player=False)
 
     @app.delete("/api/gm/features/{fid}")
     async def gm_delete_feature(fid: str) -> dict[str, Any]:
         async with store.lock:
             h, f = find_feature(fid)
             store.world.cells[h].features.remove(f)
-            await store.changed()
-            return hex_payload(store.world, h, player=False)
+            store.schedule_save()
+        await store.push_cells([h])
+        return hex_payload(store.world, h, player=False)
 
     def check_level(level: int) -> None:
         if not 1 <= level <= len(store.world.layer_radii):
@@ -228,8 +315,9 @@ def create_app(world_path: str | Path) -> FastAPI:
             info = store.world.regions.setdefault((level, Hex(q, r)), RegionInfo())
             for key, value in body.model_dump(exclude_none=True).items():
                 setattr(info, key, value)
-            await store.changed()
-            return layer_cell_payload(store.world, level, Hex(q, r))
+            store.schedule_save()
+        await store.send("gm", {"type": "layer_name", "level": level, "hex": [q, r], "name": info.name})
+        return layer_cell_payload(store.world, level, Hex(q, r))
 
     @app.post("/api/gm/displaced/{index}/place")
     async def gm_place_displaced(index: int, body: PlaceBody) -> dict[str, Any]:
@@ -238,29 +326,96 @@ def create_app(world_path: str | Path) -> FastAPI:
             if not 0 <= index < len(store.world.displaced):
                 raise HTTPException(404, "no such displaced feature")
             store.world.place_displaced(index, h)
-            await store.changed()
-            return hex_payload(store.world, h, player=False)
+            store.schedule_save()
+        await store.push_cells([h])
+        await store.send("gm", {"type": "displaced", "displaced": world_payload_displaced(store.world)})
+        return hex_payload(store.world, h, player=False)
 
     @app.post("/api/gm/storm")
     async def gm_storm(body: StormBody) -> dict[str, Any]:
         async with store.lock:
             report = await run_in_threadpool(run_storm, store.world, body.seed)
-            await store.changed()
-            return report.__dict__
+            await run_in_threadpool(store.save_now)
+        await store.push_reload()
+        return report.__dict__
+
+    # --- world builder ------------------------------------------------------
+
+    @app.get("/api/gm/builder/settings")
+    def builder_settings() -> dict[str, Any]:
+        """The live world's generation settings, as a starting point."""
+        w = store.world
+        return {
+            "width": w.width,
+            "height": w.height,
+            "wrap": w.wrap,
+            "layers": list(w.layer_radii),
+            "seed": w.epoch_seed,
+            "gen": w.gen_params.to_dict(),
+            "rift": w.rift_params.to_dict(),
+            "biomes": [
+                {"id": b.id, "name": b.name, "color": b.color, "weight": b.weight}
+                for b in w.biomes.biomes.values() if b.id != w.biomes.rift
+            ],
+        }
+
+    @app.post("/api/gm/builder/preview")
+    async def builder_preview(body: BuilderBody) -> dict[str, Any]:
+        seed = body.seed if body.seed is not None else new_seed()
+        params = GenParams.from_dict(body.gen)
+        rift = RiftParams.from_dict(body.rift)
+        start = time.perf_counter()
+        draft = await run_in_threadpool(
+            create_world, body.width, body.height, store.world.biomes, params, seed,
+            body.layers, rift, body.wrap,
+        )
+        payload = await run_in_threadpool(world_payload, draft, False)
+        store.draft = draft
+        return {"seed": seed, "seconds": round(time.perf_counter() - start, 2), "world": payload}
+
+    @app.post("/api/gm/builder/publish")
+    async def builder_publish() -> dict[str, Any]:
+        if store.draft is None:
+            raise HTTPException(400, "generate a preview first")
+        async with store.lock:
+            backup = store.path.with_name(
+                f"{store.path.stem}.backup-{datetime.now():%Y%m%d-%H%M%S}{store.path.suffix}")
+            store.flush()
+            await run_in_threadpool(shutil.copy2, store.path, backup)
+            store.world = store.draft
+            store.draft = None
+            await run_in_threadpool(store.save_now)
+        await store.push_reload()
+        return {"published": True, "backup": backup.name}
+
+    @app.post("/api/gm/builder/storm-settings")
+    async def builder_storm_settings(body: StormSettingsBody) -> dict[str, Any]:
+        """Use these terrain settings for future storms on the live world."""
+        async with store.lock:
+            store.world.gen_params = GenParams.from_dict(body.gen)
+            store.schedule_save()
+        return {"gen": store.world.gen_params.to_dict()}
 
     # --- live updates -------------------------------------------------------
 
-    @app.websocket("/ws")
-    async def updates(ws: WebSocket) -> None:
+    async def listen(ws: WebSocket, audience: str) -> None:
         await ws.accept()
-        store.clients.add(ws)
+        store.clients[audience].add(ws)
         try:
             while True:
                 await ws.receive_text()  # we don't expect messages; this waits for disconnect
         except WebSocketDisconnect:
             pass
         finally:
-            store.clients.discard(ws)
+            store.clients[audience].discard(ws)
+
+    @app.websocket("/ws/gm")
+    async def gm_updates(ws: WebSocket) -> None:
+        await listen(ws, "gm")
+
+    @app.websocket("/ws/play")
+    async def play_updates(ws: WebSocket) -> None:
+        await listen(ws, "play")
 
     return app
 
@@ -268,4 +423,6 @@ def create_app(world_path: str | Path) -> FastAPI:
 def serve(world_path: str | Path, host: str = "127.0.0.1", port: int = 8000) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(world_path), host=host, port=port)
+    # A short graceful-shutdown window: open browser tabs keep live connections,
+    # and without this Ctrl+C can wait on them indefinitely.
+    uvicorn.run(create_app(world_path), host=host, port=port, timeout_graceful_shutdown=2)

@@ -114,6 +114,7 @@ def test_render_smoke(world):
 def test_cli_end_to_end(tmp_path, capsys):
     w = tmp_path / "w.json"
     main(["generate", "--width", "20", "--height", "12", "--seed", "1", "-o", str(w),
+          "--rift-position", "0.9", "--rift-width", "2,3", "--rift-angle", "-10",
           "--png", str(tmp_path / "p.png"), "--world-png", str(tmp_path / "wl.png"),
           "--continent-png", str(tmp_path / "cl.png")])
     main(["bubble", str(w), "--name", "Haven", "--center", "5,2", "--radius", "1"])

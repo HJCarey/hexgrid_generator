@@ -34,13 +34,23 @@ export async function api(method, path, body) {
   return res.json();
 }
 
-/** Listen for "the world changed" pushes from the server; reconnects automatically. */
-export function connectUpdates(onChange, onStatus) {
+/**
+ * Listen for live updates from the server (path: '/ws/gm' or '/ws/play').
+ * Reconnects automatically; after a reconnect it sends a {type: 'reload'}
+ * message, since updates may have been missed while disconnected.
+ */
+export function connectUpdates(path, onMessage, onStatus) {
   let delay = 500;
+  let connectedBefore = false;
   const open = () => {
-    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-    ws.onopen = () => { delay = 500; onStatus?.(true); };
-    ws.onmessage = (e) => onChange(JSON.parse(e.data));
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`);
+    ws.onopen = () => {
+      delay = 500;
+      onStatus?.(true);
+      if (connectedBefore) onMessage({ type: 'reload' });
+      connectedBefore = true;
+    };
+    ws.onmessage = (e) => onMessage(JSON.parse(e.data));
     ws.onclose = () => {
       onStatus?.(false);
       setTimeout(open, delay);
@@ -76,13 +86,14 @@ export function multiline(text) {
   return el('p', { class: 'notes' }, text);
 }
 
-/** Wire the shared zoom buttons and keyboard shortcuts to a map. */
-export function bindViewControls(map) {
-  document.getElementById('zoom-in')?.addEventListener('click', () => map.zoomBy(1.5));
-  document.getElementById('zoom-out')?.addEventListener('click', () => map.zoomBy(1 / 1.5));
-  document.getElementById('zoom-fit')?.addEventListener('click', () => map.fit());
+/** Wire zoom buttons (inside `root`) and keyboard shortcuts to a map. */
+export function bindViewControls(map, root = document) {
+  root.querySelector('.zoom-in')?.addEventListener('click', () => map.zoomBy(1.5));
+  root.querySelector('.zoom-out')?.addEventListener('click', () => map.zoomBy(1 / 1.5));
+  root.querySelector('.zoom-fit')?.addEventListener('click', () => map.fit());
   window.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select')) return;
+    if (!map.canvas.offsetParent) return;  // this map's tab isn't showing
     if (e.key === '+' || e.key === '=') map.zoomBy(1.5);
     else if (e.key === '-') map.zoomBy(1 / 1.5);
     else if (e.key === 'f') map.fit();

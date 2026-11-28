@@ -12,17 +12,17 @@
     <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span></span>
   </header>
   <main>
-    <div id="mapwrap">
-      <canvas id="map"></canvas>
-      <div id="zoom">
-        <button id="zoom-in" title="Zoom in (+)">+</button>
-        <button id="zoom-out" title="Zoom out (-)">−</button>
-        <button id="zoom-fit" title="Fit map (F)">⤢</button>
+    <div class="mapwrap">
+      <canvas id="map" class="mapcanvas"></canvas>
+      <div class="zoom">
+        <button class="zoom-in" title="Zoom in (+)">+</button>
+        <button class="zoom-out" title="Zoom out (-)">−</button>
+        <button class="zoom-fit" title="Fit map (F)">⤢</button>
       </div>
-      <div id="status">Scroll or pinch to zoom · drag to pan</div>
-      <div id="legend"></div>
+      <div class="status" id="status">Scroll or pinch to zoom · drag to pan</div>
+      <div class="legend" id="legend"></div>
     </div>
-    <aside id="panel"></aside>
+    <aside class="panel" id="panel"></aside>
   </main>
   <script type="module" src="/static/play.js"></script>
 </body>

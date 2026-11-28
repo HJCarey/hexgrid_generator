@@ -7,21 +7,51 @@ browser. If you're checking "can players see X?", this is the file to read.
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
 
 from .hexmath import Hex, axial_to_offset, offset_to_axial
-from .layers import ancestor, layer_center, layer_members, level_name, summarize_layer
+from .layers import ancestor, layer_center, layer_members, level_name, parent_of
 from .model import Feature, Reveal, World
 
 REVEAL_CODES = {Reveal.HIDDEN: 0, Reveal.BIOME: 1, Reveal.FULL: 2}
 
 # Layer summaries are slow-ish on huge maps and only change when terrain does,
-# so remember the last one per world (keyed by epoch).
-_summary_cache: dict[int, tuple[tuple, list[dict[str, Any]]]] = {}
+# so remember them per world object (the live world and a builder draft).
+_summary_cache: dict[int, tuple[weakref.ref, tuple, list[dict[str, Any]]]] = {}
 
 
 def _terrain_key(world: World) -> tuple:
     return (world.epoch, world.epoch_seed, world.width, world.height, tuple(world.layer_radii))
+
+
+def _marker(world: World, h: Hex, player: bool) -> list[int] | None:
+    """[count, any bubbled, how many players can see] for a hex's features, or None."""
+    shown = _shown_features(world, h, player)
+    if not shown:
+        return None
+    visible = len(shown) if player else len(_shown_features(world, h, True))
+    return [len(shown), int(any(f.bubble for f in shown)), visible]
+
+
+def cell_patch(world: World, hexes: list[Hex], player: bool) -> list[list[int]]:
+    """Compact updates for a few hexes, so browsers don't reload the whole map.
+
+    Each entry: [index, tile, reveal, feature count, bubbled, visible to players].
+    index = row * width + col; tile is -1 when hidden from players.
+    """
+    biome_index = {b: i for i, b in enumerate(world.biomes.biomes)}
+    out = []
+    for h in hexes:
+        cell = world.cells.get(h)
+        if cell is None:
+            continue
+        col, row = axial_to_offset(h)
+        hidden = player and cell.reveal == Reveal.HIDDEN
+        marker = _marker(world, h, player) or [0, 0, 0]
+        out.append([row * world.width + col, -1 if hidden else biome_index[cell.biome],
+                    REVEAL_CODES[cell.reveal], *marker])
+    return out
 
 
 def _shown_features(world: World, h: Hex, player: bool) -> list[Feature]:
@@ -53,9 +83,9 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
 
     markers = []
     for h in world.cells:
-        shown = _shown_features(world, h, player)
-        if shown:
-            markers.append([h.q, h.r, len(shown), int(any(f.bubble for f in shown))])
+        m = _marker(world, h, player)
+        if m:
+            markers.append([h.q, h.r, *m])
 
     bubbles = []
     for b in world.bubbles.values():
@@ -94,11 +124,12 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
 def _layers(world: World, index: dict[str, int]) -> list[dict[str, Any]]:
     """Summaries of every layer above play (regions, continents, ...)."""
     cached = _summary_cache.get(id(world))
-    if cached is None or cached[0] != _terrain_key(world):
-        cached = (_terrain_key(world), _build_layers(world, index))
-        _summary_cache.clear()
+    if cached is None or cached[0]() is not world or cached[1] != _terrain_key(world):
+        cached = (weakref.ref(world), _terrain_key(world), _build_layers(world, index))
         _summary_cache[id(world)] = cached
-    layers = cached[1]
+        for key in [k for k, v in _summary_cache.items() if v[0]() is None]:
+            del _summary_cache[key]
+    layers = cached[2]
     # Names change without the terrain changing, so attach them fresh.
     for layer in layers:
         for cell in layer["cells"]:
@@ -109,18 +140,34 @@ def _layers(world: World, index: dict[str, int]) -> list[dict[str, Any]]:
 
 def _build_layers(world: World, index: dict[str, int]) -> list[dict[str, Any]]:
     radii = world.layer_radii
-    biome_map = world.biome_map()
+    rift = world.biomes.rift
+    # Count biomes per cell one level at a time: each level is built from the
+    # level below, so only the play layer touches every hex.
+    counts: dict[Hex, dict[str, int]] = {}
+    for h, cell in world.cells.items():
+        c = counts.setdefault(h, {})
+        c[cell.biome] = 1
     out = []
     for level in range(1, len(radii) + 1):
+        k = radii[level - 1]
+        up: dict[Hex, dict[str, int]] = {}
+        for h, c in counts.items():
+            target = up.setdefault(parent_of(h, k), {})
+            for b, n in c.items():
+                target[b] = target.get(b, 0) + n
+        counts = up
         cells = []
-        for p, summary in summarize_layer(biome_map, radii, level, skip=[world.biomes.rift]).items():
-            fractions = summary.fractions()
+        for p, c in counts.items():
+            land = {b: n for b, n in c.items() if b != rift} or c
+            total = sum(land.values())
+            ranked = sorted(land.items(), key=lambda kv: -kv[1])
+            fractions = [(b, n / total) for b, n in ranked]
             second = fractions[1] if len(fractions) > 1 else None
             center = layer_center(p, radii, level)
             cells.append({
                 "hex": [p.q, p.r],
                 "center": [center.q, center.r],
-                "dominant": index[summary.dominant],
+                "dominant": index[fractions[0][0]],
                 "second": index[second[0]] if second else None,
                 "second_frac": round(second[1], 3) if second else 0,
                 "name": "",

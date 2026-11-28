@@ -5,6 +5,7 @@ import { api, bindViewControls, connectUpdates, el, fill, multiline, renderLegen
 const panel = document.getElementById('panel');
 const status = document.getElementById('status');
 let selected = null;
+let data = null;
 
 const map = new HexMap(document.getElementById('map'), {
   onHexClick: (q, r) => showHex(q, r),
@@ -16,7 +17,7 @@ bindViewControls(map);
 window.hexMap = map;  // handy for debugging from the browser console
 
 async function loadWorld() {
-  const data = await api('GET', '/api/play/world');
+  data = await api('GET', '/api/play/world');
   map.setData(data, { keepView: true });
   document.getElementById('epoch').textContent = `Age ${data.epoch + 1}`;
   renderLegend(document.getElementById('legend'), data);
@@ -68,5 +69,15 @@ async function showHex(q, r) {
   fill(panel, ...parts);
 }
 
-connectUpdates(() => loadWorld(), (on) => document.getElementById('live').classList.toggle('on', on));
+function onUpdate(msg) {
+  if (msg.type === 'cells' && data) {
+    map.applyCells(msg.cells);
+    renderLegend(document.getElementById('legend'), data);
+    if (selected && msg.cells.some(([i]) => i === map.indexOf(...selected))) showHex(...selected);
+  } else if (msg.type === 'reload') {
+    loadWorld();
+  }
+}
+
+connectUpdates('/ws/play', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

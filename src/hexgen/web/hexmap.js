@@ -235,7 +235,7 @@ export class HexMap {
 
   setTool(tool) { this.tool = tool; this.render(); }
   setLayerMode(mode) { this.layerMode = mode === 'auto' ? 'auto' : Number(mode); this.render(); }
-  setFog(on) { this.showFog = on; this._cache = null; this.render(); }
+  setFog(on) { this.showFog = on; this._cache = null; this.render(); }  // cache rebuilds lazily
   setClusters(on) { this.showClusters = on; this.render(); }
   setBrush(radius) { this.brush = radius; this.render(); }
   select(q, r) { this.selected = q == null ? null : [q, r]; this.selectedCell = null; this.render(); }
@@ -341,11 +341,46 @@ export class HexMap {
   /** Locally apply a reveal level (instant feedback while painting). */
   previewReveal(hexes, level) {
     const w = this.data.width;
+    const changed = [];
     for (const [q, r] of hexes) {
       const [col, row] = axialToOffset(q, r);
       this.data.reveal[row * w + col] = level;
+      changed.push(row * w + col);
     }
-    if (this.showFog) this._cache = null;
+    if (this.showFog) this._patchCache(changed);
+    this.render();
+  }
+
+  /**
+   * Apply a small server update without reloading the map.
+   * cells: [[index, tile, reveal, featureCount, bubbled, visibleToPlayers], ...]
+   */
+  applyCells(cells) {
+    const d = this.data;
+    const changed = [];
+    for (const [i, tile, reveal, count, bubble, shown] of cells) {
+      d.tiles[i] = tile;
+      d.reveal[i] = reveal;
+      const row = Math.floor(i / d.width), col = i % d.width;
+      const [q, r] = offsetToAxial(col, row);
+      if (count) this.markerMap.set(i, { q, r, count, bubble, shown, xy: hexToPixel(q, r) });
+      else this.markerMap.delete(i);
+      changed.push(i);
+    }
+    this.markers = [...this.markerMap.values()];
+    this._patchCache(changed);
+    this.render();
+  }
+
+  /** Index of an on-map hex in the flat tiles/reveal arrays. */
+  indexOf(q, r) {
+    const [col, row] = axialToOffset(q, r);
+    return row * this.data.width + col;
+  }
+
+  setLayerName(level, q, r, name) {
+    const cell = this.geom[level]?.cells.find((c) => c.hex[0] === q && c.hex[1] === r);
+    if (cell) cell.name = name;
     this.render();
   }
 
@@ -388,7 +423,13 @@ export class HexMap {
         this.rand[row * d.width + col] = (h >>> 8) / 16777216;
       }
     }
-    this.markers = d.markers.map(([q, r, count, bubble]) => ({ q, r, count, bubble, xy: hexToPixel(q, r) }));
+    this.markerMap = new Map();
+    for (const [q, r, count, bubble, shown] of d.markers) {
+      const [col, row] = axialToOffset(q, r);
+      this.markerMap.set(row * d.width + col, { q, r, count, bubble, shown, xy: hexToPixel(q, r) });
+    }
+    this.markers = [...this.markerMap.values()];
+    this._rgba = new Map();
 
     this.bubbleSegs = [];
     for (const b of d.bubbles) {
@@ -612,22 +653,100 @@ export class HexMap {
     }
   }
 
+  // The zoomed-out play layer is a bitmap, rasterised pixel by pixel (fast and
+  // predictable even for 100k+ hexes) and patched in place when hexes change.
   _drawCache() {
-    const d = this.data;
-    if (!this._cache) {
-      const b = this._bounds();
-      const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
-      const cs = Math.min(6, 4096 / bw, 4096 / bh);
-      const c = document.createElement('canvas');
-      c.width = Math.ceil(bw * cs); c.height = Math.ceil(bh * cs);
-      const cctx = c.getContext('2d');
-      cctx.setTransform(cs, 0, 0, cs, -b.x0 * cs, -b.y0 * cs);
-      this._fillCells(cctx, [0, d.height - 1], [0, d.width - 1], 1.04, this.showFog && d.view === 'gm');
-      this._cache = { canvas: c, cs, x0: b.x0, y0: b.y0 };
-    }
+    if (!this._cache) this._buildCache();
     const c = this._cache;
     this.ctx.imageSmoothingEnabled = true;
-    this.ctx.drawImage(c.canvas, c.x0, c.y0, c.canvas.width / c.cs, c.canvas.height / c.cs);
+    this.ctx.drawImage(c.canvas, c.x0, c.y0, c.W / c.cs, c.H / c.cs);
+  }
+
+  _buildCache() {
+    const b = this._bounds();
+    const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const cs = Math.min(6, 4096 / bw, 4096 / bh);
+    const W = Math.ceil(bw * cs), H = Math.ceil(bh * cs);
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(W, H);
+    this._cache = { canvas, ctx, img, buf: new Uint32Array(img.data.buffer), cs, x0: b.x0, y0: b.y0, W, H };
+    this._raster(0, 0, W, H);
+    ctx.putImageData(img, 0, 0);
+  }
+
+  _patchCache(indices) {
+    const c = this._cache;
+    if (!c || !indices.length) return;
+    const d = this.data;
+    let px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
+    for (const i of indices) {
+      const row = Math.floor(i / d.width), col = i % d.width;
+      const x = SQRT3 * (col + (row & 1) / 2), y = 1.5 * row;
+      const ax = Math.max(0, Math.floor((x - 1.1 - c.x0) * c.cs)), ay = Math.max(0, Math.floor((y - 1.1 - c.y0) * c.cs));
+      const bx = Math.min(c.W, Math.ceil((x + 1.1 - c.x0) * c.cs)), by = Math.min(c.H, Math.ceil((y + 1.1 - c.y0) * c.cs));
+      if (indices.length < 40) {  // a few scattered hexes: patch each box
+        this._raster(ax, ay, bx, by);
+        c.ctx.putImageData(c.img, 0, 0, ax, ay, bx - ax, by - ay);
+      } else {
+        px0 = Math.min(px0, ax); py0 = Math.min(py0, ay); px1 = Math.max(px1, bx); py1 = Math.max(py1, by);
+      }
+    }
+    if (px1 > px0) {  // many hexes (e.g. a brush stroke): patch their bounding box once
+      this._raster(px0, py0, px1, py1);
+      c.ctx.putImageData(c.img, 0, 0, px0, py0, px1 - px0, py1 - py0);
+    }
+  }
+
+  _cellRGBA(i) {
+    // Packed little-endian RGBA for a cell, including the GM fog overlay.
+    const d = this.data, t = d.tiles[i];
+    const fog = this.showFog && d.view === 'gm' && d.reveal[i] < 2 ? d.reveal[i] + 1 : 0;
+    const key = (t < 0 ? 1000 + this.variant[i] : t * 3 + this.variant[i]) * 4 + fog;
+    let v = this._rgba.get(key);
+    if (v === undefined) {
+      const css = t < 0 ? FOG[this.variant[i]] : this.colors[t][this.variant[i]];
+      let [r, g, b] = css.startsWith('#')
+        ? [1, 3, 5].map((k) => parseInt(css.slice(k, k + 2), 16))
+        : css.match(/\d+/g).map(Number);
+      if (fog) {
+        const a = fog === 1 ? 0.6 : 0.28;
+        [r, g, b] = [r * (1 - a) + 8 * a, g * (1 - a) + 8 * a, b * (1 - a) + 16 * a].map(Math.round);
+      }
+      v = ((255 << 24) | (b << 16) | (g << 8) | r) >>> 0;
+      this._rgba.set(key, v);
+    }
+    return v;
+  }
+
+  _raster(px0, py0, px1, py1) {
+    const c = this._cache, d = this.data, buf = c.buf, W = c.W;
+    const width = d.width, height = d.height, inv = 1 / c.cs;
+    for (let py = py0; py < py1; py++) {
+      const y = c.y0 + (py + 0.5) * inv;
+      const rf = (2 / 3) * y;
+      let lastI = -1, lastV = 0;
+      for (let px = px0; px < px1; px++) {
+        const x = c.x0 + (px + 0.5) * inv;
+        const qf = (SQRT3 / 3) * x - y / 3;
+        // Inline hex rounding (see pixelToHex).
+        const sf = -qf - rf;
+        let q = Math.round(qf), r = Math.round(rf);
+        const s = Math.round(sf);
+        const dq = Math.abs(q - qf), dr = Math.abs(r - rf), ds = Math.abs(s - sf);
+        if (dq > dr && dq > ds) q = -r - s;
+        else if (dr > ds) r = -q - s;
+        const col = q + ((r - (r & 1)) >> 1);
+        let v = 0;
+        if (r >= 0 && r < height && col >= 0 && col < width) {
+          const i = r * width + col;
+          if (i === lastI) v = lastV;
+          else { v = this._cellRGBA(i); lastI = i; lastV = v; }
+        }
+        buf[py * W + px] = v;
+      }
+    }
   }
 
   _drawLevel(level) {
@@ -737,12 +856,19 @@ export class HexMap {
     }
 
     if (level === 0 && s >= 5 && this.markers.length) {
-      const plain = new Path2D(), warded = new Path2D();
+      const plain = new Path2D(), warded = new Path2D(), secret = new Path2D();
       const rad = Math.max(0.22, 4 / s);
-      for (const m of this.markers) dot(m.bubble ? warded : plain, m.xy[0], m.xy[1], rad);
+      const gm = d.view === 'gm';
+      for (const m of this.markers) {
+        dot(m.bubble ? warded : plain, m.xy[0], m.xy[1], rad);
+        // GM view: features players can't see yet get a dimmed centre.
+        if (gm && !m.shown) dot(secret, m.xy[0], m.xy[1], rad * 0.45);
+      }
       ctx.fillStyle = '#121216';
       ctx.fill(plain);
       ctx.fill(warded);
+      ctx.fillStyle = 'rgba(160,160,170,0.9)';
+      ctx.fill(secret);
       ctx.strokeStyle = '#f5f5f5';
       ctx.lineWidth = 1.5 / s;
       ctx.stroke(plain);

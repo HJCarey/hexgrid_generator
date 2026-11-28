@@ -40,7 +40,7 @@ def test_player_world_hides_unrevealed(setup):
     assert play["tiles"].count(-1) == len(play["tiles"]) - 1
     assert play["layers"] is None and play["displaced"] is None
     assert [l["name"] for l in gm["layers"]] == ["region", "continent"]
-    assert play["markers"] == [[seen.q, seen.r, 1, 0]]  # only the revealed feature
+    assert play["markers"] == [[seen.q, seen.r, 1, 0, 1]]  # only the revealed feature
 
 
 def test_player_hex_details_are_filtered(setup):
@@ -57,6 +57,7 @@ def test_player_hex_details_are_filtered(setup):
 
 def test_gm_edits_persist(setup):
     client, path, seen, hidden = setup
+    store = client.app.state.store
     client.post("/api/gm/reveal", json={"hexes": [[hidden.q, hidden.r]], "level": "biome"})
     client.patch(f"/api/gm/hex/{hidden.q}/{hidden.r}", json={"private_notes": "trap"})
     fid = client.get(f"/api/gm/hex/{hidden.q}/{hidden.r}").json()["features"][0]["id"]
@@ -64,6 +65,7 @@ def test_gm_edits_persist(setup):
     client.patch("/api/gm/layer/1/0/0", json={"name": "The Verdant March"})
     client.patch("/api/gm/layer/2/0/0", json={"name": "Aldmere"})
 
+    store.flush()  # saves are batched in the background; force one now
     world = load_world(path)
     cell = world.cells[hidden]
     assert cell.reveal == Reveal.BIOME and cell.private_notes == "trap" and cell.features[0].revealed
@@ -92,14 +94,54 @@ def test_storm_and_place_displaced(setup):
     displaced = client.get("/api/gm/world").json()["displaced"]
     assert len(displaced) == 3
     client.post("/api/gm/displaced/0/place", json={"q": seen.q, "r": seen.r})
+    client.app.state.store.flush()
     assert len(load_world(path).displaced) == 2
 
 
-def test_websocket_notified(setup):
-    client, _, seen, _ = setup
-    with client.websocket_connect("/ws") as ws:
-        client.post("/api/gm/reveal", json={"hexes": [[seen.q, seen.r]], "level": "hidden"})
-        assert ws.receive_json()["type"] == "changed"
+def test_live_updates_are_small_and_filtered(setup):
+    client, _, seen, hidden = setup
+    with client.websocket_connect("/ws/gm") as gm, client.websocket_connect("/ws/play") as play:
+        client.post("/api/gm/reveal", json={"hexes": [[hidden.q, hidden.r]], "level": "hidden"})
+        gm_msg, play_msg = gm.receive_json(), play.receive_json()
+    assert gm_msg["type"] == play_msg["type"] == "cells"
+    [g], [p] = gm_msg["cells"], play_msg["cells"]
+    assert g[0] == p[0]  # same hex index
+    assert g[1] >= 0 and p[1] == -1  # players don't get the biome of a hidden hex
+    assert g[3] == 1 and p[3] == 0  # GM sees the hidden lair marker; players don't
+
+
+def test_scouted_plus_features_reveals_features(setup):
+    client, _, seen, hidden = setup
+    r = client.post("/api/gm/reveal", json={"hexes": [[hidden.q, hidden.r]], "level": "full", "features": True})
+    assert r.json() == {"updated": 1, "features_revealed": 1}
+    h = client.get(f"/api/play/hex/{hidden.q}/{hidden.r}").json()
+    assert [f["name"] for f in h["features"]] == ["Hidden Lair"]
+
+
+def test_world_builder_preview_and_publish(setup):
+    client, path, seen, hidden = setup
+    settings = client.get("/api/gm/builder/settings").json()
+    assert settings["width"] == 24 and "region_size" in settings["gen"] and "angle" in settings["rift"]
+    body = {"width": 30, "height": 20, "seed": 9, "wrap": True, "layers": [2, 2],
+            "gen": {"region_size": 25}, "rift": {"angle": -15, "width_min": 3, "width_max": 4}}
+    preview = client.post("/api/gm/builder/preview", json=body).json()
+    assert preview["seed"] == 9 and preview["world"]["width"] == 30
+    # Players still see the old world until it's published.
+    assert client.get("/api/play/world").json()["width"] == 24
+    with client.websocket_connect("/ws/play") as play:
+        result = client.post("/api/gm/builder/publish").json()
+        assert play.receive_json()["type"] == "reload"
+    assert (path.parent / result["backup"]).exists()
+    world = load_world(path)
+    assert world.width == 30 and world.layer_radii == [2, 2] and world.rift_params.angle == -15
+    assert client.get("/api/play/world").json()["width"] == 30
+    assert client.post("/api/gm/builder/publish").status_code == 400  # draft used up
+
+
+def test_storm_settings(setup):
+    client, path, *_ = setup
+    client.post("/api/gm/builder/storm-settings", json={"gen": {"region_size": 77}})
+    assert client.app.state.store.world.gen_params.region_size == 77
 
 
 def test_unknown_hex_404(setup):

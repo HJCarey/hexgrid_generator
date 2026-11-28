@@ -1,5 +1,6 @@
 // GM page: the full map, reveal painting, hex/region/continent editing, and storms.
 import { HexMap } from './hexmap.js';
+import { initBuilder } from './builder.js';
 import { api, bindViewControls, connectUpdates, el, fill, renderLegend, toast } from './ui.js';
 
 const panel = document.getElementById('panel');
@@ -26,7 +27,7 @@ const map = new HexMap(document.getElementById('map'), {
       + (parents ? ` · ${parents}` : '');
   },
 });
-bindViewControls(map);
+bindViewControls(map, document.getElementById('map-view'));
 window.hexMap = map;  // handy for debugging from the browser console
 
 // --- header controls -----------------------------------------------------------
@@ -65,10 +66,29 @@ for (const btn of document.querySelectorAll('#tools button')) {
 
 document.getElementById('storm').addEventListener('click', async () => {
   if (!confirm('Unleash a portal storm? Every hex outside a bubble will be reshuffled.')) return;
+  toast('The storm is raging…');
   const r = await api('POST', '/api/gm/storm', {});
   toast(`Storm! ${r.reshuffled} hexes reshuffled, ${r.protected} protected, `
     + `${r.anchored} features held by their bubbles, ${r.displaced} displaced.`);
 });
+
+// --- tabs ------------------------------------------------------------------------
+
+let builder = null;
+for (const btn of document.querySelectorAll('#tabs button')) {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+    document.getElementById('map-view').hidden = tab !== 'map';
+    document.getElementById('builder-view').hidden = tab !== 'builder';
+    document.body.classList.toggle('tab-builder', tab === 'builder');
+    if (tab === 'builder' && !builder) {
+      builder = initBuilder({
+        onPublished: () => document.querySelector('#tabs button[data-tab="map"]').click(),
+      });
+    }
+  });
+}
 
 function buildLayerOptions() {
   const current = layerSelect.value || 'auto';
@@ -125,10 +145,16 @@ async function showHex(q, r) {
   const publicNotes = el('textarea', { value: h.public_notes, oninput: markDirty, placeholder: 'What players learn when they scout this hex' });
   const privateNotes = el('textarea', { value: h.private_notes, oninput: markDirty, placeholder: 'GM only' });
 
+  const allShown = h.features.length > 0 && h.features.every((f) => f.revealed);
   const revealBtn = (level, withFeatures = false) => el('button', {
-    class: h.reveal === level && !withFeatures ? 'active' : '',
-    onclick: () => api('POST', '/api/gm/reveal', { hexes: [[q, r]], level, features: withFeatures }),
-  }, withFeatures ? 'Scouted + features' : REVEAL_LABELS[level]);
+    class: (withFeatures ? h.reveal === 'full' && allShown : h.reveal === level) ? 'active' : '',
+    disabled: withFeatures && !h.features.length,
+    title: withFeatures && !h.features.length ? 'This hex has no features' : null,
+    onclick: async () => {
+      const res = await api('POST', '/api/gm/reveal', { hexes: [[q, r]], level, features: withFeatures });
+      if (withFeatures) toast(`Scouted. ${res.features_revealed} feature(s) newly revealed to players.`);
+    },
+  }, withFeatures ? 'Scouted + reveal all features' : REVEAL_LABELS[level]);
 
   fill(panel,
     el('h2', {}, h.biome_name),
@@ -166,7 +192,8 @@ async function showHex(q, r) {
 function featureCard(f) {
   return el('details', { class: 'card' + (f.bubble ? ' warded' : '') },
     el('summary', {},
-      el('div', { class: 'kind' }, [f.kind, f.revealed ? 'revealed' : 'hidden from players'].join(' · ')),
+      el('div', { class: 'kind' }, f.kind,
+        el('span', { class: f.revealed ? 'pill on' : 'pill' }, f.revealed ? '👁 players can see' : 'hidden from players')),
       el('div', { class: 'name' }, f.bubble ? `🛡 ${f.name}` : f.name)),
     f.bubble && el('p', { class: 'sub' }, 'Has its own bubble: stays in this hex through storms.'),
     f.public_text && el('p', { class: 'notes' }, f.public_text),
@@ -260,5 +287,24 @@ async function showCell(level, q, r) {
   );
 }
 
-connectUpdates(() => loadWorld(), (on) => document.getElementById('live').classList.toggle('on', on));
+function onUpdate(msg) {
+  if (!data) return;
+  if (msg.type === 'cells') {
+    map.applyCells(msg.cells);
+    renderLegend(document.getElementById('legend'), data);
+    if (!dirty && selection?.type === 'hex' && msg.cells.some(([i]) => i === map.indexOf(selection.q, selection.r))) {
+      showHex(selection.q, selection.r);
+    }
+  } else if (msg.type === 'layer_name') {
+    map.setLayerName(msg.level, msg.hex[0], msg.hex[1], msg.name);
+  } else if (msg.type === 'displaced') {
+    data.displaced = msg.displaced;
+    if (!dirty && selection?.type === 'hex') showHex(selection.q, selection.r);
+    else if (!dirty && !selection) showIntro();
+  } else if (msg.type === 'reload') {
+    loadWorld();
+  }
+}
+
+connectUpdates('/ws/gm', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

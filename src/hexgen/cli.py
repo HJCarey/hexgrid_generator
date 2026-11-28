@@ -11,7 +11,7 @@ from .biomes import BiomeSet
 from .generate import create_world, new_seed
 from .hexmath import Hex
 from .model import Feature, Reveal, World
-from .params import GenParams
+from .params import GenParams, RiftParams
 from .render import contact_sheet, render_play, render_world
 from .serialize import load_world, save_world
 from .storm import run_storm
@@ -45,11 +45,16 @@ def _add_gen_args(p: argparse.ArgumentParser) -> None:
                         "(default 3,2 = 37-hex regions, 19-region continents)")
     p.add_argument("--no-rift", action="store_true", help="don't generate the rift")
     p.add_argument("--no-wrap", action="store_true", help="flat map that doesn't wrap east-west")
-    p.add_argument("--rift-tilt", type=float, metavar="DEG",
-                   help="rift angle from the equator, 0-90; higher passes closer to the poles "
-                        "(default: random 74-84)")
+    p.add_argument("--rift-angle", type=float, default=20.0, metavar="DEG",
+                   help="rift lean from straight north-south, in degrees; positive slants south-east, "
+                        "negative south-west (default 20)")
+    p.add_argument("--rift-position", type=float, default=0.5, metavar="F",
+                   help="where the rift crosses the middle of the map, as a fraction of the width "
+                        "(0 = west edge, 1 = east edge; default 0.5)")
     p.add_argument("--rift-width", default="7,10", metavar="MIN,MAX",
                    help="rift width in hexes; it swells and narrows between these (default 7,10)")
+    p.add_argument("--rift-wobble", type=float, default=3.0, metavar="HEXES",
+                   help="how much the rift meanders (default 3)")
     p.add_argument("--biomes", type=Path, help="custom biome TOML file")
 
 
@@ -68,9 +73,10 @@ def _params(args: argparse.Namespace) -> GenParams:
     )
 
 
-def _rift_width(args: argparse.Namespace) -> tuple[float, float]:
-    parts = [float(x) for x in args.rift_width.split(",")]
-    return (parts[0], parts[-1])
+def _rift(args: argparse.Namespace) -> RiftParams:
+    widths = [float(x) for x in args.rift_width.split(",")]
+    return RiftParams(enabled=not args.no_rift, angle=args.rift_angle, position=args.rift_position,
+                      width_min=widths[0], width_max=widths[-1], wobble=args.rift_wobble)
 
 
 def _radii(args: argparse.Namespace) -> list[int]:
@@ -104,8 +110,7 @@ def _add_render_args(p: argparse.ArgumentParser) -> None:
 def cmd_generate(args: argparse.Namespace) -> None:
     biomes = BiomeSet.load(args.biomes)
     world = create_world(args.width, args.height, biomes, _params(args), seed=args.seed,
-                         layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
-                         rift_tilt=args.rift_tilt, rift_width=_rift_width(args))
+                         layer_radii=_radii(args), rift=_rift(args), wrap=not args.no_wrap)
     print(f"generated {args.width}x{args.height} world, seed {world.epoch_seed}")
     if args.output:
         save_world(world, args.output)
@@ -121,8 +126,7 @@ def cmd_sweep(args: argparse.Namespace) -> None:
     images = []
     for seed in seeds:
         world = create_world(args.width, args.height, biomes, params, seed=seed,
-                             layer_radii=_radii(args), rift=not args.no_rift, wrap=not args.no_wrap,
-                         rift_tilt=args.rift_tilt, rift_width=_rift_width(args))
+                             layer_radii=_radii(args), rift=_rift(args), wrap=not args.no_wrap)
         images.append((f"seed {seed}", render_play(world, size=args.hex_size, legend=False)))
     contact_sheet(images, columns=args.columns).save(args.png)
     print(f"{len(seeds)} worlds -> {args.png}")

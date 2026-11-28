@@ -14,10 +14,10 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ## World rules the software must model
 
-- A fixed, planet-spanning **rift** (visible on every layer). It's a great circle tilted steeply
-  from the equator: it skims past the north pole, angles south-east, rounds the south pole and
-  climbs back up on the far side of the world. It's a wide tear (7–10 hexes by default, swelling
-  and narrowing) that's a real obstacle to cross.
+- A fixed **rift** (visible on every layer) that runs from the north edge of the map to the
+  south edge, splitting the world into east and west. Its angle, position and meander are set by
+  the GM (default: leaning 20° so it runs south-east). It's a wide tear (7–10 hexes by default,
+  swelling and narrowing) that's a real obstacle to cross.
 - The world is a **globe**: the map wraps east–west (the poles don't wrap). The poles are
   ordinary terrain and get shuffled like everywhere else. It's drawn as an
   equirectangular map (columns = longitude, rows = latitude).
@@ -48,6 +48,16 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
   when we need multiple worlds/campaigns or history gets large.
 - Runs anywhere Python runs (Ubuntu, Windows, a home server). Hosting/exposure to the internet
   is deferred.
+
+### Performance
+
+- Target: smooth use up to about 300×200 (60k hexes); 400×300 is the practical ceiling.
+- Small edits (reveals, notes, features) push only the changed hexes over the WebSocket,
+  filtered separately for GM and players. Browsers patch their copy and redraw just those hexes.
+  Only storms and publishing a new world trigger a full reload.
+- Saves are batched: edits are written to disk about a second later, in the background, and
+  flushed on shutdown.
+- The zoomed-out play layer is a bitmap rasterised pixel by pixel and patched in place.
 
 ### Hex model
 
@@ -113,10 +123,10 @@ special: rift.
 1. ✅ **Engine + preview CLI** — hex math, layers, biome generation, render to PNG for tuning.
 2. ✅ **Storms, bubbles, epochs, persistence** — storms, bubbles, epochs, displaced pool,
    JSON save/load.
-3. 🟡 **Backend + GM UI** — done: pan/zoom map with automatic world/play layer switching, hex and
-   region inspector, notes, features, reveal painting, displaced pool, storm button.
-   To do: generate/re-roll a draft world with live settings and publish it, paint biomes, draw
-   bubbles, multiple saved worlds.
+3. 🟡 **Backend + GM UI** — done: pan/zoom map with automatic layer switching, hex/region/
+   continent inspector, notes, features, reveal painting, displaced pool, storm button, and a
+   **World builder** tab (sliders for every generation setting, preview a draft, publish it to
+   the table with an automatic backup). To do: paint biomes, draw bubbles, multiple saved worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
    To do: login.
 5. **Features & random tables.**

@@ -8,8 +8,8 @@ app (GM view + player view with a pannable, zoomable map).
 
 ## Example output
 
-A 96×56 wrapping world, seed 7. The purple band is the astral rift, a great circle around the
-globe that skims both poles:
+A 96×56 wrapping world, seed 7. The purple band is the astral rift, a wide tear from the north
+edge to the south edge that splits the world into east and west:
 
 | GM play layer | Region layer (37 play hexes each) | Continent layer (19 regions each) |
 |---|---|---|
@@ -89,8 +89,23 @@ GM tools:
 - **Hide / Biome / Scouted**: paint what players can see (set the brush size with the slider).
   Right-drag pans while painting. **Fog** darkens what players can't see.
 - **⚡ Storm**: runs a portal storm. Players' screens update live.
+- **Scouted + reveal all features**: marks a hex scouted and shows players every feature in it.
+  Features players can see are tagged "👁 players can see"; on the GM map, features still hidden
+  from players have a grey centre.
+
+### World builder tab
+
+Sliders for every generation setting (size, layers, rift, terrain, biome weights). Press
+**Preview** to generate a draft; zoom around it like the real map. Players never see the draft.
+**Publish to table** replaces the live world (a backup of the old world file is saved next to it
+as `world.backup-<date>-<time>.json`). **Use terrain settings for storms** makes future storms
+on the live world regenerate terrain with the current terrain sliders.
+
+To stop the server, press Ctrl+C in its terminal.
 
 ![GM view while painting reveals](docs/images/web_gm_paint.png)
+
+![World builder](docs/images/web_builder.png)
 
 ## Tuning the generator
 
@@ -104,8 +119,10 @@ GM tools:
 | `--weight BIOME=W` | Make a biome more or less common, e.g. `--weight ocean=0`. |
 | `--layers R1,R2` | Cluster radius of regions and continents (default `3,2`: 37-hex regions, 19-region continents). |
 | `--no-wrap` | Flat map that doesn't wrap east–west. |
+| `--rift-angle DEG` | Rift lean from straight north–south. Positive slants south-east, negative south-west (default 20). |
+| `--rift-position F` | Where the rift crosses the middle of the map: 0 = west edge, 0.5 = centre, 1 = east edge. |
 | `--rift-width MIN,MAX` | How wide the rift is, in hexes; it swells and narrows between these (default `7,10`). |
-| `--rift-tilt DEG` | Rift angle from the equator (0–90). Higher passes closer to the poles. Default: random 74–84. |
+| `--rift-wobble N` | How much the rift meanders, in hexes (default 3). |
 | `--biomes FILE` | Use your own biome list. Copy `src/hexgen/data/biomes.toml` to start. |
 
 ## Code layout

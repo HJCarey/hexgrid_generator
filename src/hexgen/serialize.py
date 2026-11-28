@@ -18,7 +18,7 @@ from .model import (
     Reveal,
     World,
 )
-from .params import GenParams
+from .params import GenParams, RiftParams
 
 FORMAT_VERSION = 2
 
@@ -50,6 +50,7 @@ def world_to_dict(world: World) -> dict[str, Any]:
         "epoch": world.epoch,
         "epoch_seed": world.epoch_seed,
         "gen_params": world.gen_params.to_dict(),
+        "rift_params": world.rift_params.to_dict(),
         "biomes": world.biomes.to_dict(),
         "rift": sorted(h.key() for h in world.rift),
         "cells": {
@@ -119,6 +120,7 @@ def world_from_dict(data: dict[str, Any]) -> World:
         cells=cells,
         rift={Hex.parse(h) for h in data.get("rift", [])},
         gen_params=GenParams.from_dict(data.get("gen_params", {})),
+        rift_params=RiftParams.from_dict(data.get("rift_params", {})),
         layer_radii=list(data.get("layer_radii", [3, 2])),
         wrap=data.get("wrap", False),
         play_scale_miles=data.get("play_scale_miles", 6.0),
@@ -142,7 +144,7 @@ def world_from_dict(data: dict[str, Any]) -> World:
 
 
 def save_world(world: World, path: str | Path) -> None:
-    Path(path).write_text(json.dumps(world_to_dict(world), indent=1), encoding="utf-8")
+    Path(path).write_text(json.dumps(world_to_dict(world), separators=(",", ":")), encoding="utf-8")
 
 
 def load_world(path: str | Path) -> World:
