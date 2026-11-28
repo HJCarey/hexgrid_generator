@@ -16,29 +16,49 @@ from .model import Feature, Reveal, World
 
 REVEAL_CODES = {Reveal.HIDDEN: 0, Reveal.BIOME: 1, Reveal.FULL: 2}
 
+# Feature kinds the map knows how to colour; anything else shows as "other".
+FEATURE_KINDS = ["settlement", "ruin", "lair", "wanderers", "event", "landmark", "other"]
+
+
+def _kind_index(kind: str) -> int:
+    return FEATURE_KINDS.index(kind) if kind in FEATURE_KINDS else len(FEATURE_KINDS) - 1
+
+
+def _primary(features: list[Feature]) -> Feature:
+    """The feature a hex's map marker represents: settlements first, then bubbled ones."""
+    return min(features, key=lambda f: (f.kind != "settlement", not f.bubble))
+
 # Layer summaries are slow-ish on huge maps and only change when terrain does,
 # so remember them per world object (the live world and a builder draft).
 _summary_cache: dict[int, tuple[weakref.ref, tuple, list[dict[str, Any]]]] = {}
 
 
 def _terrain_key(world: World) -> tuple:
-    return (world.epoch, world.epoch_seed, world.width, world.height, tuple(world.layer_radii))
+    return (world.epoch, world.epoch_seed, world.terrain_version, world.width, world.height,
+            tuple(world.layer_radii))
 
 
-def _marker(world: World, h: Hex, player: bool) -> list[int] | None:
-    """[count, any bubbled, how many players can see] for a hex's features, or None."""
+def _marker(world: World, h: Hex, player: bool) -> list | None:
+    """[count, protected, visible to players, kind index, name] for a hex's map marker, or None.
+
+    "protected" means the feature will survive a storm (own bubble, or inside a bubble area).
+    """
     shown = _shown_features(world, h, player)
     if not shown:
         return None
     visible = len(shown) if player else len(_shown_features(world, h, True))
-    return [len(shown), int(any(f.bubble for f in shown)), visible]
+    in_area = any(h in b.hexes for b in world.bubbles.values())
+    main = _primary(shown)
+    return [len(shown), int(in_area or any(f.bubble for f in shown)), visible,
+            _kind_index(main.kind), main.name]
 
 
 def cell_patch(world: World, hexes: list[Hex], player: bool) -> list[list[int]]:
     """Compact updates for a few hexes, so browsers don't reload the whole map.
 
-    Each entry: [index, tile, reveal, feature count, bubbled, visible to players].
-    index = row * width + col; tile is -1 when hidden from players.
+    Each entry: [index, tile, reveal, feature count, protected, visible to
+    players, kind index, name]. index = row * width + col; tile is -1 when
+    hidden from players.
     """
     biome_index = {b: i for i, b in enumerate(world.biomes.biomes)}
     out = []
@@ -48,7 +68,7 @@ def cell_patch(world: World, hexes: list[Hex], player: bool) -> list[list[int]]:
             continue
         col, row = axial_to_offset(h)
         hidden = player and cell.reveal == Reveal.HIDDEN
-        marker = _marker(world, h, player) or [0, 0, 0]
+        marker = _marker(world, h, player) or [0, 0, 0, 0, ""]
         out.append([row * world.width + col, -1 if hidden else biome_index[cell.biome],
                     REVEAL_CODES[cell.reveal], *marker])
     return out
@@ -87,11 +107,7 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
         if m:
             markers.append([h.q, h.r, *m])
 
-    bubbles = []
-    for b in world.bubbles.values():
-        hexes = [h for h in b.hexes if not player or world.cells[h].reveal != Reveal.HIDDEN]
-        if hexes:
-            bubbles.append({"id": b.id, "name": b.name, "hexes": [[h.q, h.r] for h in sorted(hexes)]})
+    bubbles = bubbles_payload(world, player)
 
     payload: dict[str, Any] = {
         "view": "player" if player else "gm",
@@ -104,6 +120,7 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
             {"id": b.id, "name": b.name, "color": b.color} for b in world.biomes.biomes.values()
         ],
         "rift_index": index[world.biomes.rift],
+        "kinds": FEATURE_KINDS,
         "tiles": tiles,
         "reveal": reveal,
         "markers": markers,
@@ -119,6 +136,43 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
             for i, d in enumerate(world.displaced)
         ]
     return payload
+
+
+def bubbles_payload(world: World, player: bool) -> list[dict[str, Any]]:
+    """Bubble areas. Players only get the parts of each area they can see."""
+    out = []
+    for b in world.bubbles.values():
+        hexes = [h for h in b.hexes if not player or world.cells[h].reveal != Reveal.HIDDEN]
+        if hexes or not player:
+            out.append({"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain,
+                        "size": len(b.hexes), "hexes": [[h.q, h.r] for h in sorted(hexes)]})
+    return out
+
+
+def layers_payload(world: World) -> list[dict[str, Any]]:
+    """GM-only summaries of the region/continent layers."""
+    return _layers(world, {b: i for i, b in enumerate(world.biomes.biomes)})
+
+
+def poi_list(world: World, player: bool) -> list[dict[str, Any]]:
+    """Every point of interest (feature) on the map; for players, only discovered ones."""
+    out = []
+    for h in sorted(world.cells):
+        cell = world.cells[h]
+        shown = _shown_features(world, h, player)
+        if not shown:
+            continue
+        in_area = [b.name for b in world.bubbles.values() if h in b.hexes]
+        for f in shown:
+            item = {"id": f.id, "kind": f.kind, "name": f.name, "q": h.q, "r": h.r,
+                    "biome": world.biomes[cell.biome].name,
+                    "protected": f.bubble or bool(in_area)}
+            if not player:
+                item["revealed"] = f.revealed and cell.reveal == Reveal.FULL
+                item["bubble"] = f.bubble
+                item["areas"] = in_area
+            out.append(item)
+    return out
 
 
 def _layers(world: World, index: dict[str, int]) -> list[dict[str, Any]]:
@@ -218,6 +272,8 @@ def hex_payload(world: World, h: Hex, player: bool) -> dict[str, Any]:
         "private_notes": cell.private_notes,
         "features": [_feature_dict(f, False) for f in cell.features],
         "parents": parents,
+        "bubble_areas": [{"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain}
+                         for b in world.bubbles.values() if h in b.hexes],
     }
 
 

@@ -138,7 +138,7 @@ def cmd_storm(args: argparse.Namespace) -> None:
     world = load_world(args.world)
     report = run_storm(world, seed=args.seed)
     print(f"storm! epoch {report.epoch} (seed {report.seed}): {report.reshuffled} hexes reshuffled, "
-          f"{report.protected} protected, {report.displaced} features displaced, "
+          f"{report.protected} frozen, {report.displaced} features displaced, "
           f"{report.anchored} anchored by bubbles")
     save_world(world, args.output or args.world)
     _render_outputs(world, args)
@@ -157,7 +157,8 @@ def cmd_render(args: argparse.Namespace) -> None:
 
 def cmd_bubble(args: argparse.Namespace) -> None:
     world = load_world(args.world)
-    bubble = world.add_bubble(args.name, world.grid.within(args.center, args.radius))
+    bubble = world.add_bubble(args.name, world.grid.within(args.center, args.radius),
+                              freeze_terrain=not args.no_freeze)
     save_world(world, args.world)
     print(f"bubble {bubble.name!r} ({bubble.id}) protects {len(bubble.hexes)} hexes")
 
@@ -257,6 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--name", required=True)
     p.add_argument("--center", type=_hex, required=True, metavar="Q,R")
     p.add_argument("--radius", type=int, default=1)
+    p.add_argument("--no-freeze", action="store_true",
+                   help="protect features only; the terrain inside still reshuffles in storms")
     p.set_defaults(func=cmd_bubble)
 
     p = sub.add_parser("reveal", help="set what players can see")

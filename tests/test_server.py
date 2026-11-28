@@ -40,7 +40,7 @@ def test_player_world_hides_unrevealed(setup):
     assert play["tiles"].count(-1) == len(play["tiles"]) - 1
     assert play["layers"] is None and play["displaced"] is None
     assert [l["name"] for l in gm["layers"]] == ["region", "continent"]
-    assert play["markers"] == [[seen.q, seen.r, 1, 0, 1]]  # only the revealed feature
+    assert play["markers"] == [[seen.q, seen.r, 1, 0, 1, 1, "Old Tower"]]  # only the revealed feature
 
 
 def test_player_hex_details_are_filtered(setup):
@@ -147,3 +147,57 @@ def test_storm_settings(setup):
 def test_unknown_hex_404(setup):
     client, *_ = setup
     assert client.get("/api/play/hex/999/999").status_code == 404
+
+
+def test_poi_lists(setup):
+    client, _, seen, hidden = setup
+    gm = client.get("/api/gm/pois").json()
+    assert {p["name"] for p in gm} == {"Old Tower", "Secret Den", "Hidden Lair"}
+    play = client.get("/api/play/pois").json()
+    assert [p["name"] for p in play] == ["Old Tower"]  # only what the party discovered
+    assert "revealed" not in play[0] and "areas" not in play[0]
+
+
+def test_paint_terrain(setup):
+    client, path, seen, hidden = setup
+    store = client.app.state.store
+    target = next(h for h in sorted(store.world.cells) if store.world.cells[h].biome != "desert"
+                  and h not in store.world.rift)
+    rift_hex = next(iter(store.world.rift))
+    with client.websocket_connect("/ws/gm") as gm:
+        res = client.post("/api/gm/terrain", json={"hexes": [[target.q, target.r], [rift_hex.q, rift_hex.r]],
+                                                   "biome": "desert"}).json()
+        assert res == {"updated": 1}  # the rift is left alone
+        assert gm.receive_json()["type"] == "cells"
+        assert gm.receive_json()["type"] == "layers_stale"
+    assert store.world.cells[target].biome == "desert"
+    assert client.post("/api/gm/terrain", json={"hexes": [], "biome": "rift"}).status_code == 400
+    layers = client.get("/api/gm/layers").json()
+    assert [l["name"] for l in layers] == ["region", "continent"]
+
+
+def test_bubble_areas_crud_and_storm(setup):
+    client, path, seen, hidden = setup
+    store = client.app.state.store
+    land = [h for h in sorted(store.world.cells) if h not in store.world.rift]
+    city, outskirts = land[10], land[11]
+    b = client.post("/api/gm/bubbles", json={"name": "Big City", "hexes": [[city.q, city.r]]}).json()
+    client.patch(f"/api/gm/bubbles/{b['id']}", json={"add": [[outskirts.q, outskirts.r]]})
+    second = client.post("/api/gm/bubbles", json={"name": "Ward", "freeze_terrain": False,
+                                                  "hexes": [[hidden.q, hidden.r]]}).json()
+    bubbles = client.get("/api/gm/bubbles").json()
+    assert {x["name"]: (x["size"], x["freeze_terrain"]) for x in bubbles} == {"Big City": (2, True), "Ward": (1, False)}
+    hex_info = client.get(f"/api/gm/hex/{hidden.q}/{hidden.r}").json()
+    assert hex_info["bubble_areas"][0]["name"] == "Ward"
+
+    before = {h: store.world.cells[h].biome for h in (city, outskirts)}
+    client.post("/api/gm/storm", json={"seed": 8})
+    # Frozen area keeps its terrain; the non-freezing ward keeps its feature.
+    assert {h: store.world.cells[h].biome for h in (city, outskirts)} == before
+    assert [f.name for f in store.world.cells[hidden].features] == ["Hidden Lair"]
+
+    client.patch(f"/api/gm/bubbles/{b['id']}", json={"name": "Grand City", "freeze_terrain": False,
+                                                       "remove": [[outskirts.q, outskirts.r]]})
+    client.delete(f"/api/gm/bubbles/{second['id']}")
+    bubbles = client.get("/api/gm/bubbles").json()
+    assert [(x["name"], x["size"], x["freeze_terrain"]) for x in bubbles] == [("Grand City", 1, False)]

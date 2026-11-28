@@ -73,6 +73,18 @@ def test_bubbled_feature_stays_but_terrain_changes(world):
     assert sum(b != before[x] for x, b in world.biome_map().items()) > 0
 
 
+def test_bubble_area_without_freeze_keeps_features_not_terrain(world):
+    land = [h for h in sorted(world.cells) if _land(world, h)]
+    area = set(land[:12])
+    world.add_bubble("Ward", area, freeze_terrain=False)
+    world.add_feature(land[0], Feature(kind="ruin", name="Inside"))
+    before = world.biome_map()
+    report = run_storm(world, seed=12)
+    assert [f.name for f in world.cells[land[0]].features] == ["Inside"]
+    assert any(world.cells[h].biome != before[h] for h in area)  # terrain still shuffled
+    assert report.protected == 0 and report.displaced == 0
+
+
 def test_old_save_files_upgrade(world):
     data = world_to_dict(world)
     data["format_version"] = 1

@@ -14,6 +14,7 @@
       <button data-tab="builder">World builder</button>
     </nav>
     <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span> · <a href="/play" target="_blank">Player view ↗</a></span>
+    <a href="/play" target="_blank" class="map-only narrow-only" title="Open the player view">👁</a>
     <div class="group map-only">
       <span class="label">Layer</span>
       <select id="layer">
@@ -27,6 +28,8 @@
         <button data-tool="0" title="Paint: hide from players">Hide</button>
         <button data-tool="1" title="Paint: players see the biome only">Biome</button>
         <button data-tool="2" title="Paint: fully scouted">Scouted</button>
+        <button data-tool="terrain" title="Paint terrain (set biomes by hand)">⛰ Terrain</button>
+        <button data-tool="bubble" title="Paint bubble areas (protected territory)">🛡 Bubble</button>
       </div>
       <label class="group" title="Brush radius in hexes"><span class="label">Brush</span>
         <input type="range" id="brush" min="0" max="6" value="0"><span id="brush-val">0</span></label>
@@ -44,10 +47,18 @@
         <button class="zoom-out" title="Zoom out (-)">−</button>
         <button class="zoom-fit" title="Fit map (F)">⤢</button>
       </div>
+      <div class="toolopts" id="toolopts" hidden></div>
       <div class="status" id="status">Scroll to zoom · drag to pan</div>
       <div class="legend" id="legend"></div>
     </div>
-    <aside class="panel" id="panel"></aside>
+    <aside class="panel">
+      <nav class="subtabs" id="paneltabs">
+        <button data-pane="details" class="active">Details</button>
+        <button data-pane="pois">Points of interest</button>
+        <button data-pane="bubbles">Bubbles</button>
+      </nav>
+      <div id="panel"></div>
+    </aside>
   </main>
 
   <main id="builder-view" hidden>

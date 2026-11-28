@@ -22,7 +22,13 @@
       <div class="status" id="status">Scroll or pinch to zoom · drag to pan</div>
       <div class="legend" id="legend"></div>
     </div>
-    <aside class="panel" id="panel"></aside>
+    <aside class="panel">
+      <nav class="subtabs" id="paneltabs">
+        <button data-pane="details" class="active">Details</button>
+        <button data-pane="discovered">Discovered</button>
+      </nav>
+      <div id="panel"></div>
+    </aside>
   </main>
   <script type="module" src="/static/play.js"></script>
 </body>

@@ -50,10 +50,16 @@ class HexCell:
 
 @dataclass
 class Bubble:
-    """A protective bubble: a GM-painted set of hexes that storms leave alone."""
+    """A protective bubble area: a GM-painted set of hexes (e.g. a big city's territory).
+
+    Features inside always survive storms. With `freeze_terrain` on, the hexes'
+    terrain (biome) is frozen too; with it off, the terrain still reshuffles
+    around the protected features.
+    """
 
     name: str
     hexes: set[Hex] = field(default_factory=set)
+    freeze_terrain: bool = True
     id: str = field(default_factory=new_id)
 
 
@@ -106,6 +112,9 @@ class World:
     regions: dict[tuple[int, Hex], RegionInfo] = field(default_factory=dict)
     displaced: list[DisplacedFeature] = field(default_factory=list)
     history: list[EpochRecord] = field(default_factory=list)
+    # Bumped whenever terrain changes outside a storm (e.g. the GM paints a
+    # biome), so cached layer summaries know to rebuild. Not saved.
+    terrain_version: int = field(default=0, compare=False)
 
     @property
     def grid(self) -> Grid:
@@ -116,17 +125,27 @@ class World:
         return self.layer_radii[0]
 
     def protected_hexes(self) -> set[Hex]:
+        """Hexes inside any bubble area (their features survive storms)."""
         protected: set[Hex] = set()
         for bubble in self.bubbles.values():
             protected |= bubble.hexes
         return protected & self.cells.keys()
 
+    def frozen_hexes(self) -> set[Hex]:
+        """Hexes whose terrain storms must not change."""
+        frozen: set[Hex] = set()
+        for bubble in self.bubbles.values():
+            if bubble.freeze_terrain:
+                frozen |= bubble.hexes
+        return frozen & self.cells.keys()
+
     def is_protected(self, h: Hex) -> bool:
         return any(h in b.hexes for b in self.bubbles.values())
 
-    def add_bubble(self, name: str, hexes: set[Hex]) -> Bubble:
+    def add_bubble(self, name: str, hexes: set[Hex], freeze_terrain: bool = True) -> Bubble:
         grid = self.grid
-        bubble = Bubble(name=name, hexes={c for h in hexes if (c := grid.canon(h)) is not None})
+        bubble = Bubble(name=name, hexes={c for h in hexes if (c := grid.canon(h)) is not None},
+                        freeze_terrain=freeze_terrain)
         self.bubbles[bubble.id] = bubble
         return bubble
 

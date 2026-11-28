@@ -46,7 +46,7 @@ uv run hexgen generate --seed 7 -o world.json --png play.png --world-png regions
 uv run hexgen sweep --region-size 60 --raggedness 0.8 --png sweep.png
 
 # Protect a city, add a ruin outside it, then run a storm
-uv run hexgen bubble world.json --name Haven --center 20,10 --radius 2
+uv run hexgen bubble world.json --name Haven --center 20,10 --radius 2   # add --no-freeze to protect features only
 uv run hexgen feature world.json --at 30,5 --kind ruin --name "Sunken Spire"
 uv run hexgen feature world.json --at 40,30 --kind settlement --name Stonewatch --bubble
 uv run hexgen storm world.json --png after_storm.png
@@ -84,11 +84,27 @@ GM tools:
 
 - **Inspect**: click a hex to edit notes, features and visibility, or click a region/continent
   to name it.
-- **Features with a bubble** (🛡, gold ring on the map) stay in their hex through storms. The
-  hex's terrain still changes around them. New settlements get a bubble by default.
+- **Two kinds of protection from storms:**
+  - A **feature's own bubble** (checkbox on the feature): the feature stays in its hex, but the
+    hex's terrain still reshuffles around it. Good for a village smaller than its hex. New
+    settlements get one by default.
+  - **Bubble areas** (🛡 Bubble tool, or the Bubbles tab): named groups of hexes, like a big
+    city's territory. Every feature inside survives storms. Each area has a **Freeze terrain**
+    switch: on = the terrain inside never changes (solid gold border); off = only the features
+    are protected (dashed gold border).
+- **⛰ Terrain tool** (or the Terrain dropdown on a hex): set biomes by hand. The rift can't be
+  painted.
+- **Points of interest** are coloured by kind and shown on every layer, so you can find them
+  zoomed out. Settlements and protected places show their names from far out. A gold ring means
+  it survives storms; a dark centre means players haven't discovered it yet.
+- **Points of interest tab**: every feature in the world, searchable and filterable (known to
+  players, undiscovered, survives storms, lost in the next storm). Click one to fly to it.
+- **Bubbles tab**: list, rename, delete, paint, and toggle "freeze terrain" for bubble areas.
 - **Hide / Biome / Scouted**: paint what players can see (set the brush size with the slider).
   Right-drag pans while painting. **Fog** darkens what players can't see.
 - **⚡ Storm**: runs a portal storm. Players' screens update live.
+- Players get a **Discovered** tab listing every point of interest they've scouted (until a
+  storm carries it off).
 - **Scouted + reveal all features**: marks a hex scouted and shows players every feature in it.
   Features players can see are tagged "👁 players can see"; on the GM map, features still hidden
   from players have a grey centre.
@@ -104,6 +120,8 @@ on the live world regenerate terrain with the current terrain sliders.
 To stop the server, press Ctrl+C in its terminal.
 
 ![GM view while painting reveals](docs/images/web_gm_paint.png)
+
+![Points of interest](docs/images/web_gm_pois.png)
 
 ![World builder](docs/images/web_builder.png)
 

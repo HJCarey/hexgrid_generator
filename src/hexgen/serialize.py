@@ -64,7 +64,8 @@ def world_to_dict(world: World) -> dict[str, Any]:
             for h, c in sorted(world.cells.items())
         },
         "bubbles": [
-            {"id": b.id, "name": b.name, "hexes": sorted(h.key() for h in b.hexes)}
+            {"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain,
+             "hexes": sorted(h.key() for h in b.hexes)}
             for b in world.bubbles.values()
         ],
         "regions": [
@@ -110,7 +111,8 @@ def world_from_dict(data: dict[str, Any]) -> World:
         for k, c in data["cells"].items()
     }
     bubbles = {
-        b["id"]: Bubble(name=b["name"], hexes={Hex.parse(h) for h in b["hexes"]}, id=b["id"])
+        b["id"]: Bubble(name=b["name"], hexes={Hex.parse(h) for h in b["hexes"]},
+                        freeze_terrain=b.get("freeze_terrain", True), id=b["id"])
         for b in data.get("bubbles", [])
     }
     return World(

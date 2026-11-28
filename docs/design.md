@@ -23,10 +23,13 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
   equirectangular map (columns = longitude, rows = latitude).
 - **Portal storms** every 7–24 in-game days reshuffle all terrain not inside a protective
   **bubble**. Lore-wise chunks are rearranged; mechanically we simply regenerate.
-- **Bubbles** are centred on a magical artifact and have arbitrary shapes and sizes. Anything
-  inside is immune to the storm. Mechanically a bubble is **a set of hexes the GM paints**;
-  those hexes keep their biome and features. Borders are allowed to be jarring ("the terrain
-  comes to the city").
+- **Bubbles** are centred on a magical artifact and have arbitrary shapes and sizes. Two forms:
+  - A **feature's own bubble**: a town smaller than its hex. The feature stays put; the hex's
+    terrain still reshuffles around it ("the terrain comes to the city").
+  - A **bubble area**: a GM-painted, named set of hexes (a big city's territory). Features inside
+    always survive; a per-area **freeze terrain** switch decides whether the terrain inside is
+    frozen too. Borders are allowed to be jarring.
+- The GM can also set any hex's terrain by hand.
 - Biomes form **large contiguous regions** with some variability.
 - Distance from the rift has no effect on storm behaviour.
 

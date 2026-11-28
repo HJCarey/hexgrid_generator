@@ -15,6 +15,11 @@ const CORNERS = Array.from({ length: 6 }, (_, i) => {
 });
 
 const BG = '#16161a';
+// Map marker colours by feature kind (see FEATURE_KINDS in views.py).
+export const KIND_COLORS = {
+  settlement: '#f8fafc', ruin: '#c4b5fd', lair: '#f87171', wanderers: '#fb923c',
+  event: '#38bdf8', landmark: '#a3e635', other: '#d4d4d8',
+};
 const FOG = ['#262932', '#2a2d37', '#2e313b'];
 const PLAY_MIN = 7;       // auto mode: play layer when a hex is at least this many px across (radius)
 const LAYER_MIN_PX = 16;  // auto mode: use the finest layer whose cells are at least this big
@@ -353,17 +358,17 @@ export class HexMap {
 
   /**
    * Apply a small server update without reloading the map.
-   * cells: [[index, tile, reveal, featureCount, bubbled, visibleToPlayers], ...]
+   * cells: [[index, tile, reveal, featureCount, protected, visibleToPlayers, kindIndex, name], ...]
    */
   applyCells(cells) {
     const d = this.data;
     const changed = [];
-    for (const [i, tile, reveal, count, bubble, shown] of cells) {
+    for (const [i, tile, reveal, ...marker] of cells) {
       d.tiles[i] = tile;
       d.reveal[i] = reveal;
       const row = Math.floor(i / d.width), col = i % d.width;
       const [q, r] = offsetToAxial(col, row);
-      if (count) this.markerMap.set(i, { q, r, count, bubble, shown, xy: hexToPixel(q, r) });
+      if (marker[0]) this.markerMap.set(i, this._marker(q, r, marker));
       else this.markerMap.delete(i);
       changed.push(i);
     }
@@ -376,6 +381,29 @@ export class HexMap {
   indexOf(q, r) {
     const [col, row] = axialToOffset(q, r);
     return row * this.data.width + col;
+  }
+
+  /** Locally change the terrain of some hexes (instant feedback while painting). */
+  previewTiles(hexes, tile) {
+    const changed = hexes.map(([q, r]) => this.indexOf(q, r)).filter((i) => this.data.tiles[i] !== this.data.rift_index);
+    for (const i of changed) this.data.tiles[i] = tile;
+    this._patchCache(changed);
+    this.render();
+  }
+
+  /** Replace the bubble areas (from a server update). */
+  setBubbles(bubbles) {
+    this.data.bubbles = bubbles;
+    this._prepareBubbles();
+    this.render();
+  }
+
+  /** Replace the region/continent summaries (after terrain was painted). */
+  setLayers(layers) {
+    this.data.layers = layers;
+    this._prepareGeom();
+    this._levelCache = {};
+    this.render();
   }
 
   setLayerName(level, q, r, name) {
@@ -424,23 +452,13 @@ export class HexMap {
       }
     }
     this.markerMap = new Map();
-    for (const [q, r, count, bubble, shown] of d.markers) {
+    for (const [q, r, ...marker] of d.markers) {
       const [col, row] = axialToOffset(q, r);
-      this.markerMap.set(row * d.width + col, { q, r, count, bubble, shown, xy: hexToPixel(q, r) });
+      this.markerMap.set(row * d.width + col, this._marker(q, r, marker));
     }
     this.markers = [...this.markerMap.values()];
     this._rgba = new Map();
-
-    this.bubbleSegs = [];
-    for (const b of d.bubbles) {
-      const set = new Set(b.hexes.map(([q, r]) => `${q},${r}`));
-      for (const [q, r] of b.hexes) {
-        for (let k = 0; k < 6; k++) {
-          const c = this.canon(q + DIRS[k][0], r + DIRS[k][1]);
-          if (!c || !set.has(`${c[0]},${c[1]}`)) this.bubbleSegs.push(edge(q, r, k));
-        }
-      }
-    }
+    this._prepareBubbles();
 
     this.riftCells = [];
     for (let i = 0; i < n; i++) {
@@ -450,22 +468,7 @@ export class HexMap {
       }
     }
 
-    // Geometry of each layer above play.
-    this.geom = [null];
-    for (const layer of d.layers || []) {
-      const L = layer.level;
-      const [aq, ar] = layerCenter(1, 0, radii, L), [oq, or] = layerCenter(0, 0, radii, L);
-      const [ax, ay] = hexToPixel(aq - oq, ar - or);
-      const R = Math.hypot(ax, ay) / SQRT3, rot = Math.atan2(ay, ax);
-      const pts = (scale) => Array.from({ length: 6 }, (_, i) => {
-        const a = (Math.PI / 180) * (60 * i - 30) + rot;
-        return [Math.cos(a) * R * scale, Math.sin(a) * R * scale];
-      });
-      this.geom[L] = {
-        R, rot, outer: pts(1), inner: pts(0.42),
-        cells: layer.cells.map((c) => ({ ...c, xy: hexToPixel(...c.center), v: hash2(...c.hex) % 3 })),
-      };
-    }
+    this._prepareGeom();
 
     // Region/continent borders on the play layer: for each hex edge, the
     // coarsest level at which the two sides belong to different cells.
@@ -502,6 +505,48 @@ export class HexMap {
     }
     this._cache = null;
     this._levelCache = {};
+  }
+
+  _marker(q, r, [count, prot, shown, kind, name]) {
+    const kindName = this.data.kinds?.[kind] ?? 'other';
+    return { q, r, count, prot, shown, kind: kindName, name, color: KIND_COLORS[kindName] ?? KIND_COLORS.other,
+      xy: hexToPixel(q, r) };
+  }
+
+  _prepareBubbles() {
+    // Frozen-terrain areas get a solid gold border; feature-only areas a dashed one.
+    this.bubbleSegs = { frozen: [], ward: [] };
+    for (const b of this.data.bubbles) {
+      const set = new Set(b.hexes.map(([q, r]) => `${q},${r}`));
+      const out = b.freeze_terrain === false ? this.bubbleSegs.ward : this.bubbleSegs.frozen;
+      for (const [q, r] of b.hexes) {
+        for (let k = 0; k < 6; k++) {
+          const c = this.canon(q + DIRS[k][0], r + DIRS[k][1]);
+          if (!c || !set.has(`${c[0]},${c[1]}`)) out.push(edge(q, r, k));
+        }
+      }
+    }
+  }
+
+  _prepareGeom() {
+    const d = this.data, radii = d.layer_radii || [];
+    // Geometry of each layer above play.
+    this.geom = [null];
+    for (const layer of d.layers || []) {
+      const L = layer.level;
+      const [aq, ar] = layerCenter(1, 0, radii, L), [oq, or] = layerCenter(0, 0, radii, L);
+      const [ax, ay] = hexToPixel(aq - oq, ar - or);
+      const R = Math.hypot(ax, ay) / SQRT3, rot = Math.atan2(ay, ax);
+      const pts = (scale) => Array.from({ length: 6 }, (_, i) => {
+        const a = (Math.PI / 180) * (60 * i - 30) + rot;
+        return [Math.cos(a) * R * scale, Math.sin(a) * R * scale];
+      });
+      this.geom[L] = {
+        R, rot, outer: pts(1), inner: pts(0.42),
+        cells: layer.cells.map((c) => ({ ...c, xy: hexToPixel(...c.center), v: hash2(...c.hex) % 3 })),
+      };
+    }
+
   }
 
   // --- drawing ----------------------------------------------------------------
@@ -843,51 +888,21 @@ export class HexMap {
       ctx.stroke(major);
     }
 
-    if (this.bubbleSegs.length) {
+    for (const [kind, segs] of Object.entries(this.bubbleSegs)) {
+      if (!segs.length) continue;
       const p = new Path2D();
-      for (const [x1, y1, x2, y2] of this.bubbleSegs) { p.moveTo(x1, y1); p.lineTo(x2, y2); }
+      for (const [x1, y1, x2, y2] of segs) { p.moveTo(x1, y1); p.lineTo(x2, y2); }
       ctx.save();
       ctx.shadowColor = 'rgba(255,214,90,0.8)';
       ctx.shadowBlur = 6 * (window.devicePixelRatio || 1);
       ctx.strokeStyle = '#ffd65a';
       ctx.lineWidth = Math.max(2, s * 0.12) / s;
+      if (kind === 'ward') ctx.setLineDash([6 / s, 5 / s]);
       ctx.stroke(p);
       ctx.restore();
     }
 
-    if (level === 0 && s >= 5 && this.markers.length) {
-      const plain = new Path2D(), warded = new Path2D(), secret = new Path2D();
-      const rad = Math.max(0.22, 4 / s);
-      const gm = d.view === 'gm';
-      for (const m of this.markers) {
-        dot(m.bubble ? warded : plain, m.xy[0], m.xy[1], rad);
-        // GM view: features players can't see yet get a dimmed centre.
-        if (gm && !m.shown) dot(secret, m.xy[0], m.xy[1], rad * 0.45);
-      }
-      ctx.fillStyle = '#121216';
-      ctx.fill(plain);
-      ctx.fill(warded);
-      ctx.fillStyle = 'rgba(160,160,170,0.9)';
-      ctx.fill(secret);
-      ctx.strokeStyle = '#f5f5f5';
-      ctx.lineWidth = 1.5 / s;
-      ctx.stroke(plain);
-      // Features with their own bubble get a gold ring.
-      ctx.save();
-      ctx.shadowColor = 'rgba(255,214,90,0.9)';
-      ctx.shadowBlur = 6 * (window.devicePixelRatio || 1);
-      ctx.strokeStyle = '#ffd65a';
-      ctx.lineWidth = 2.5 / s;
-      ctx.stroke(warded);
-      ctx.restore();
-      if (s >= 22) {
-        ctx.font = `700 ${10 / s}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#fff';
-        for (const m of this.markers) if (m.count > 1) ctx.fillText(String(m.count), m.xy[0], m.xy[1] + 0.02);
-      }
-    }
+    if (this.markers.length && this.showMarkers !== false) this._drawMarkers(level);
 
     // Hover and selection.
     if (level > 0) {
@@ -915,6 +930,51 @@ export class HexMap {
         ctx.lineWidth = Math.max(3, s * 0.1) / s;
         ctx.stroke(p);
       }
+    }
+  }
+
+  /** Points of interest: coloured by kind, on every layer, so they're findable zoomed out. */
+  _drawMarkers(level) {
+    const ctx = this.ctx, s = this.cam.s, gm = this.data.view === 'gm';
+    const rad = (level === 0 ? Math.max(4, Math.min(9, s * 0.3)) : 4.5) / s;
+    const byColor = new Map(), rings = new Path2D(), secret = new Path2D(), outline = new Path2D();
+    for (const m of this.markers) {
+      const [x, y] = m.xy;
+      if (!byColor.has(m.color)) byColor.set(m.color, new Path2D());
+      dot(byColor.get(m.color), x, y, rad);
+      dot(outline, x, y, rad);
+      if (m.prot) dot(rings, x, y, rad + 2.5 / s);
+      if (gm && !m.shown) dot(secret, x, y, rad * 0.45);  // GM: players can't see this yet
+    }
+    ctx.save();
+    ctx.shadowColor = 'rgba(255,214,90,0.9)';
+    ctx.shadowBlur = 6 * (window.devicePixelRatio || 1);
+    ctx.strokeStyle = '#ffd65a';
+    ctx.lineWidth = 2.2 / s;
+    ctx.stroke(rings);
+    ctx.restore();
+    for (const [color, p] of byColor) { ctx.fillStyle = color; ctx.fill(p); }
+    ctx.strokeStyle = 'rgba(10,10,14,0.9)';
+    ctx.lineWidth = 1.5 / s;
+    ctx.stroke(outline);
+    ctx.fillStyle = 'rgba(20,20,26,0.85)';
+    ctx.fill(secret);
+
+    // Names: protected places (settlements, cities) show from far out; the rest up close.
+    ctx.font = `600 ${11 / s}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.lineWidth = 3 / s;
+    ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillStyle = '#fff';
+    for (const m of this.markers) {
+      if (!m.name) continue;
+      const important = m.prot || m.kind === 'settlement';
+      if (!(important ? s >= 1.2 : level === 0 && s >= 14)) continue;
+      const label = m.count > 1 ? `${m.name} +${m.count - 1}` : m.name;
+      const ty = m.xy[1] + rad + 4 / s;
+      ctx.strokeText(label, m.xy[0], ty);
+      ctx.fillText(label, m.xy[0], ty);
     }
   }
 
@@ -1059,6 +1119,8 @@ export class HexMap {
       this.drag.painted.set(key, [q, r]);
       fresh.push([q, r]);
     }
-    if (fresh.length) this.previewReveal(fresh, this.paintLevel);
+    if (!fresh.length) return;
+    if (this.opts.onPaintPreview) this.opts.onPaintPreview(fresh);
+    else this.previewReveal(fresh, this.paintLevel);
   }
 }

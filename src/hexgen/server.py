@@ -36,7 +36,15 @@ from .model import Feature, RegionInfo, Reveal, World
 from .params import GenParams, RiftParams
 from .serialize import load_world, world_to_dict
 from .storm import run_storm
-from .views import cell_patch, hex_payload, layer_cell_payload, world_payload
+from .views import (
+    bubbles_payload,
+    cell_patch,
+    hex_payload,
+    layer_cell_payload,
+    layers_payload,
+    poi_list,
+    world_payload,
+)
 
 STATIC_DIR = Path(str(resources.files("hexgen") / "web"))
 SAVE_DELAY = 1.0  # seconds; bursts of edits are saved together
@@ -105,6 +113,11 @@ class WorldStore:
         await self.send("gm", {"type": "cells", "cells": cell_patch(self.world, hexes, player=False)})
         await self.send("play", {"type": "cells", "cells": cell_patch(self.world, hexes, player=True)})
 
+    async def push_bubbles(self) -> None:
+        for audience in self.clients:
+            await self.send(audience, {"type": "bubbles",
+                                       "bubbles": bubbles_payload(self.world, audience == "play")})
+
     async def push_reload(self) -> None:
         for audience in self.clients:
             await self.send(audience, {"type": "reload", "epoch": self.world.epoch})
@@ -169,6 +182,24 @@ class StormSettingsBody(BaseModel):
     gen: dict[str, Any]
 
 
+class TerrainBody(BaseModel):
+    hexes: list[tuple[int, int]]
+    biome: str
+
+
+class BubbleBody(BaseModel):
+    name: str = "New bubble"
+    freeze_terrain: bool = True
+    hexes: list[tuple[int, int]] = Field(default_factory=list)
+
+
+class BubbleUpdateBody(BaseModel):
+    name: str | None = None
+    freeze_terrain: bool | None = None
+    add: list[tuple[int, int]] = Field(default_factory=list)
+    remove: list[tuple[int, int]] = Field(default_factory=list)
+
+
 def world_payload_displaced(world: World) -> list[dict[str, Any]]:
     return [
         {"index": i, "kind": d.feature.kind, "name": d.feature.name,
@@ -226,6 +257,11 @@ def create_app(world_path: str | Path) -> FastAPI:
     @app.get("/api/play/hex/{q}/{r}")
     def play_hex(q: int, r: int) -> dict[str, Any]:
         return hex_payload(store.world, cell_hex(q, r), player=True)
+
+    @app.get("/api/play/pois")
+    def play_pois() -> list[dict[str, Any]]:
+        """Points of interest the party has discovered."""
+        return poi_list(store.world, player=True)
 
     # --- GM API ---------------------------------------------------------
 
@@ -298,6 +334,89 @@ def create_app(world_path: str | Path) -> FastAPI:
             store.schedule_save()
         await store.push_cells([h])
         return hex_payload(store.world, h, player=False)
+
+    @app.get("/api/gm/pois")
+    def gm_pois() -> list[dict[str, Any]]:
+        return poi_list(store.world, player=False)
+
+    @app.get("/api/gm/layers")
+    def gm_layers() -> list[dict[str, Any]]:
+        return layers_payload(store.world)
+
+    @app.post("/api/gm/terrain")
+    async def gm_set_terrain(body: TerrainBody) -> dict[str, int]:
+        """Set the biome of hexes by hand. The rift can't be painted over or painted on."""
+        world = store.world
+        if body.biome not in world.biomes.biomes or body.biome == world.biomes.rift:
+            raise HTTPException(400, "unknown biome")
+        async with store.lock:
+            changed = []
+            for q, r in body.hexes:
+                h = Hex(q, r)
+                cell = world.cells.get(h)
+                if cell is None or h in world.rift or cell.biome == body.biome:
+                    continue
+                cell.biome = body.biome
+                changed.append(h)
+            if changed:
+                world.terrain_version += 1
+                store.schedule_save()
+        if changed:
+            await store.push_cells(changed)
+            await store.send("gm", {"type": "layers_stale"})
+        return {"updated": len(changed)}
+
+    def find_bubble(bid: str):
+        bubble = store.world.bubbles.get(bid)
+        if bubble is None:
+            raise HTTPException(404, "no such bubble")
+        return bubble
+
+    @app.get("/api/gm/bubbles")
+    def gm_bubbles() -> list[dict[str, Any]]:
+        return bubbles_payload(store.world, player=False)
+
+    @app.post("/api/gm/bubbles")
+    async def gm_new_bubble(body: BubbleBody) -> dict[str, Any]:
+        async with store.lock:
+            b = store.world.add_bubble(body.name, {Hex(q, r) for q, r in body.hexes}, body.freeze_terrain)
+            store.schedule_save()
+        await store.push_bubbles()
+        await store.push_cells(sorted(b.hexes))  # markers inside become "protected"
+        return {"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain, "size": len(b.hexes)}
+
+    @app.patch("/api/gm/bubbles/{bid}")
+    async def gm_update_bubble(bid: str, body: BubbleUpdateBody) -> dict[str, Any]:
+        async with store.lock:
+            b = find_bubble(bid)
+            if body.name is not None:
+                b.name = body.name
+            if body.freeze_terrain is not None:
+                b.freeze_terrain = body.freeze_terrain
+            grid = store.world.grid
+            touched = set()
+            for q, r in body.add:
+                if (c := grid.canon(Hex(q, r))) is not None:
+                    b.hexes.add(c)
+                    touched.add(c)
+            for q, r in body.remove:
+                if (c := grid.canon(Hex(q, r))) is not None:
+                    b.hexes.discard(c)
+                    touched.add(c)
+            store.schedule_save()
+        await store.push_bubbles()
+        if touched:
+            await store.push_cells(sorted(touched))
+        return {"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain, "size": len(b.hexes)}
+
+    @app.delete("/api/gm/bubbles/{bid}")
+    async def gm_delete_bubble(bid: str) -> dict[str, Any]:
+        async with store.lock:
+            b = store.world.bubbles.pop(find_bubble(bid).id)
+            store.schedule_save()
+        await store.push_bubbles()
+        await store.push_cells(sorted(b.hexes))
+        return {"deleted": b.id}
 
     def check_level(level: int) -> None:
         if not 1 <= level <= len(store.world.layer_radii):
