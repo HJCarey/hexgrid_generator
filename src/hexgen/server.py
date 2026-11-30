@@ -26,7 +26,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -36,6 +36,7 @@ from .model import Feature, RegionInfo, Reveal, World
 from .params import GenParams, RiftParams
 from .serialize import load_world, world_to_dict
 from .storm import run_storm
+from .transfer import CarryOptions, export_content, import_content
 from .views import (
     bubbles_payload,
     cell_patch,
@@ -58,6 +59,7 @@ class WorldStore:
         self.path = path
         self.world: World = load_world(path)
         self.draft: World | None = None  # world builder preview, not visible to players
+        self.draft_recipe: dict[str, Any] | None = None  # how to rebuild the draft at publish time
         self.lock = asyncio.Lock()
         self.clients: dict[str, set[WebSocket]] = {"gm": set(), "play": set()}
         self._save_task: asyncio.Task | None = None
@@ -148,6 +150,7 @@ class NewFeatureBody(BaseModel):
     private_text: str = ""
     revealed: bool = False
     bubble: bool = False
+    known: bool = False
 
 
 class FeatureUpdateBody(BaseModel):
@@ -157,6 +160,7 @@ class FeatureUpdateBody(BaseModel):
     private_text: str | None = None
     revealed: bool | None = None
     bubble: bool | None = None
+    known: bool | None = None
 
 
 class PlaceBody(BaseModel):
@@ -176,6 +180,13 @@ class BuilderBody(BaseModel):
     layers: list[int] = Field(default_factory=lambda: [3, 2], min_length=1, max_length=3)
     gen: dict[str, Any] = Field(default_factory=dict)
     rift: dict[str, Any] = Field(default_factory=dict)
+    # What to bring over from the live world (None = start completely fresh).
+    carry: dict[str, bool] | None = None
+
+
+class ImportBody(BaseModel):
+    content: dict[str, Any]
+    options: dict[str, bool] | None = None
 
 
 class StormSettingsBody(BaseModel):
@@ -478,34 +489,65 @@ def create_app(world_path: str | Path) -> FastAPI:
             ],
         }
 
+    def build_draft(recipe: dict[str, Any]) -> tuple[World, dict[str, Any] | None]:
+        """Generate a draft world and, if asked, carry the live world's content into it."""
+        draft = create_world(recipe["width"], recipe["height"], store.world.biomes,
+                             GenParams.from_dict(recipe["gen"]), recipe["seed"], recipe["layers"],
+                             RiftParams.from_dict(recipe["rift"]), recipe["wrap"])
+        report = None
+        if recipe["carry"] is not None:
+            r = import_content(draft, export_content(store.world), CarryOptions.from_dict(recipe["carry"]))
+            report = r.__dict__
+        return draft, report
+
     @app.post("/api/gm/builder/preview")
     async def builder_preview(body: BuilderBody) -> dict[str, Any]:
-        seed = body.seed if body.seed is not None else new_seed()
-        params = GenParams.from_dict(body.gen)
-        rift = RiftParams.from_dict(body.rift)
+        recipe = body.model_dump()
+        recipe["seed"] = body.seed if body.seed is not None else new_seed()
         start = time.perf_counter()
-        draft = await run_in_threadpool(
-            create_world, body.width, body.height, store.world.biomes, params, seed,
-            body.layers, rift, body.wrap,
-        )
+        draft, report = await run_in_threadpool(build_draft, recipe)
         payload = await run_in_threadpool(world_payload, draft, False)
-        store.draft = draft
-        return {"seed": seed, "seconds": round(time.perf_counter() - start, 2), "world": payload}
+        store.draft, store.draft_recipe = draft, recipe
+        return {"seed": recipe["seed"], "seconds": round(time.perf_counter() - start, 2),
+                "carried": report, "world": payload}
 
     @app.post("/api/gm/builder/publish")
     async def builder_publish() -> dict[str, Any]:
         if store.draft is None:
             raise HTTPException(400, "generate a preview first")
         async with store.lock:
+            report = None
+            if store.draft_recipe and store.draft_recipe["carry"] is not None:
+                # Rebuild from the same seed so content edited since the preview comes along too.
+                store.draft, report = await run_in_threadpool(build_draft, store.draft_recipe)
             backup = store.path.with_name(
                 f"{store.path.stem}.backup-{datetime.now():%Y%m%d-%H%M%S}{store.path.suffix}")
             store.flush()
             await run_in_threadpool(shutil.copy2, store.path, backup)
             store.world = store.draft
-            store.draft = None
+            store.draft = store.draft_recipe = None
             await run_in_threadpool(store.save_now)
         await store.push_reload()
-        return {"published": True, "backup": backup.name}
+        return {"published": True, "backup": backup.name, "carried": report}
+
+    @app.get("/api/gm/export")
+    def gm_export() -> JSONResponse:
+        """Download the live world's content (features, notes, bubbles, names) as a file."""
+        name = f"{store.path.stem}-content-{datetime.now():%Y%m%d-%H%M}.json"
+        return JSONResponse(export_content(store.world),
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/api/gm/import")
+    async def gm_import(body: ImportBody) -> dict[str, Any]:
+        """Add content from an exported file to the live world."""
+        async with store.lock:
+            try:
+                report = import_content(store.world, body.content, CarryOptions.from_dict(body.options))
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            await run_in_threadpool(store.save_now)
+        await store.push_reload()
+        return report.__dict__
 
     @app.post("/api/gm/builder/storm-settings")
     async def builder_storm_settings(body: StormSettingsBody) -> dict[str, Any]:

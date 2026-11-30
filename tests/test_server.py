@@ -40,7 +40,7 @@ def test_player_world_hides_unrevealed(setup):
     assert play["tiles"].count(-1) == len(play["tiles"]) - 1
     assert play["layers"] is None and play["displaced"] is None
     assert [l["name"] for l in gm["layers"]] == ["region", "continent"]
-    assert play["markers"] == [[seen.q, seen.r, 1, 0, 1, 1, "Old Tower"]]  # only the revealed feature
+    assert play["markers"] == [[seen.q, seen.r, 1, 0, 1, 1, "Old Tower", 0]]  # only the revealed feature
 
 
 def test_player_hex_details_are_filtered(setup):
@@ -52,7 +52,7 @@ def test_player_hex_details_are_filtered(setup):
     assert "cursed" not in text and "lich" not in text and "Secret Den" not in text
 
     hid = client.get(f"/api/play/hex/{hidden.q}/{hidden.r}").json()
-    assert hid["hidden"] is True and "biome" not in hid and "features" not in hid
+    assert hid["hidden"] is True and "biome" not in hid and hid["features"] == []
 
 
 def test_gm_edits_persist(setup):
@@ -75,7 +75,7 @@ def test_gm_edits_persist(setup):
     assert layer["kind"] == "region" and layer["parent"]["name"] == "Aldmere"
     assert client.get("/api/gm/layer/3/0/0").status_code == 404
     # Revealed feature still isn't shown: the hex is only biome-level.
-    assert client.get(f"/api/play/hex/{hidden.q}/{hidden.r}").json().get("features") is None
+    assert client.get(f"/api/play/hex/{hidden.q}/{hidden.r}").json()["features"] == []
 
 
 def test_bubbled_feature_survives_storm_via_api(setup):
@@ -201,3 +201,41 @@ def test_bubble_areas_crud_and_storm(setup):
     client.delete(f"/api/gm/bubbles/{second['id']}")
     bubbles = client.get("/api/gm/bubbles").json()
     assert [(x["name"], x["size"], x["freeze_terrain"]) for x in bubbles] == [("Grand City", 1, False)]
+
+
+def test_known_location_shows_in_unexplored_hex(setup):
+    client, _, seen, hidden = setup
+    fid = client.get(f"/api/gm/hex/{hidden.q}/{hidden.r}").json()["features"][0]["id"]
+    client.patch(f"/api/gm/features/{fid}", json={"known": True, "public_text": "secret details"})
+    h = client.get(f"/api/play/hex/{hidden.q}/{hidden.r}").json()
+    assert h["hidden"] is True and "biome" not in h
+    assert h["features"] == [{"id": fid, "kind": "lair", "name": "Hidden Lair", "bubble": False, "location_only": True}]
+    play = client.get("/api/play/world").json()
+    marker = next(m for m in play["markers"] if m[:2] == [hidden.q, hidden.r])
+    assert marker[-1] == 1  # drawn as a "known location" marker
+    assert play["tiles"].count(-1) == len(play["tiles"]) - 1  # terrain still hidden
+    pois = {p["name"]: p for p in client.get("/api/play/pois").json()}
+    assert pois["Hidden Lair"]["location_only"] and pois["Hidden Lair"]["biome"] is None
+
+
+def test_publish_carries_content_and_export_import(setup):
+    client, path, seen, hidden = setup
+    body = {"width": 24, "height": 16, "seed": 3, "wrap": False, "layers": [3, 2],
+            "gen": {}, "rift": {"enabled": False}, "carry": {"features": True, "player_knowledge": True}}
+    preview = client.post("/api/gm/builder/preview", json=body).json()
+    assert preview["carried"]["features"] == 3
+    # A feature added after the preview still comes along when publishing.
+    client.post(f"/api/gm/hex/{seen.q}/{seen.r}/features", json={"kind": "event", "name": "Late Addition"})
+    result = client.post("/api/gm/builder/publish").json()
+    assert result["carried"]["features"] == 4
+    names = {p["name"] for p in client.get("/api/gm/pois").json()}
+    assert names == {"Old Tower", "Secret Den", "Hidden Lair", "Late Addition"}
+    assert client.get("/api/play/pois").json()[0]["name"] == "Old Tower"  # players still know it
+
+    exported = client.get("/api/gm/export")
+    assert "attachment" in exported.headers["content-disposition"]
+    content = exported.json()
+    # Re-importing the same content is a no-op; garbage is rejected.
+    report = client.post("/api/gm/import", json={"content": content}).json()
+    assert report["features"] == 0 and report["skipped"] >= 4
+    assert client.post("/api/gm/import", json={"content": {"nope": 1}}).status_code == 400

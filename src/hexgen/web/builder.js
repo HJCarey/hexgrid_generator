@@ -69,6 +69,8 @@ export function initBuilder({ onPublished }) {
   const rift = {};
   const weights = {};
   const seed = { value: '', keep: false };
+  // What to bring over from the live world when publishing.
+  const carry = { enabled: true, features: true, bubbles: true, displaced: true, names: true, player_knowledge: true };
 
   async function load() {
     settings = await api('GET', '/api/gm/builder/settings');
@@ -95,6 +97,8 @@ export function initBuilder({ onPublished }) {
       seed: seed.keep && seed.value !== '' ? Number(seed.value) : null,
       gen: { ...gen, weight_overrides: overrides },
       rift: { ...rift, width_min: Math.min(rift.width_min, rift.width_max), width_max: width },
+      carry: carry.enabled ? { features: carry.features, bubbles: carry.bubbles, displaced: carry.displaced,
+        names: carry.names, player_knowledge: carry.player_knowledge } : null,
     };
   }
 
@@ -109,8 +113,10 @@ export function initBuilder({ onPublished }) {
       seed.value = String(res.seed);
       map.setData(res.world);
       renderLegend(document.getElementById('builder-legend'), res.world);
+      const c = res.carried;
       status.textContent = `Preview: ${b.width}×${b.height}, seed ${res.seed}, generated in ${res.seconds}s. `
-        + 'Scroll to zoom; zoom out for regions and continents.';
+        + (c ? `Carried over ${c.features} features (${c.to_displaced} to the displaced pool), ${c.bubbles} bubble areas, `
+          + `${c.names} names. ${c.notes.join(' ')}` : 'Starting fresh (nothing carried over).');
       previewed = true;
     } catch (e) {
       toast(`Preview failed: ${e.message}`);
@@ -121,8 +127,10 @@ export function initBuilder({ onPublished }) {
   }
 
   async function publish() {
-    if (!confirm('Publish this world to the table?\n\nIt replaces the current world for you and your players, '
-      + 'including its notes, features and bubbles. A backup copy of the current world file is kept.')) return;
+    const what = carry.enabled ? 'Your chosen content is carried over onto the new terrain.'
+      : 'Nothing is carried over: the current notes, features and bubbles stay only in the backup.';
+    if (!confirm(`Publish this world to the table?\n\nIt replaces the current world for you and your players. ${what} `
+      + 'A backup copy of the current world file is kept.')) return;
     const res = await api('POST', '/api/gm/builder/publish');
     previewed = false;
     render();
@@ -130,10 +138,31 @@ export function initBuilder({ onPublished }) {
     onPublished?.();
   }
 
+  async function importFile(file) {
+    let content;
+    try {
+      content = JSON.parse(await file.text());
+    } catch {
+      toast('That file isn\'t valid JSON');
+      return;
+    }
+    if (!confirm(`Add the content from "${file.name}" to the live world? Things already there are kept; `
+      + 'duplicates are skipped.')) return;
+    const r = await api('POST', '/api/gm/import', { content, options: { player_knowledge: carry.player_knowledge } });
+    toast(`Imported ${r.features} features (${r.to_displaced} to the displaced pool), ${r.bubbles} bubble areas, `
+      + `${r.names} names; ${r.skipped} already present.`);
+  }
+
   async function useForStorms() {
     const { gen: g } = body();
     await api('POST', '/api/gm/builder/storm-settings', { gen: g });
     toast('Future storms on the live world will use these terrain settings.');
+  }
+
+  function carryBox(key) {
+    const box = el('input', { type: 'checkbox', checked: carry[key] });
+    box.addEventListener('change', () => { carry[key] = box.checked; if (key === 'enabled') render(); });
+    return box;
   }
 
   function render() {
@@ -157,6 +186,16 @@ export function initBuilder({ onPublished }) {
         el('label', { class: 'check' }, keep, ' Keep this seed')),
       el('p', { class: 'help' }, 'Leave "keep" off to roll a new world each preview. Keep it on to tweak settings on the same world.'),
 
+      el('h3', {}, 'Carry over'),
+      el('label', { class: 'check' }, carryBox('enabled'), ' Bring content from the current world'),
+      carry.enabled && el('div', { style: 'margin-left: 18px' },
+        el('label', { class: 'check' }, carryBox('features'), ' Features and their hex notes'),
+        el('label', { class: 'check' }, carryBox('bubbles'), ' Bubble areas'),
+        el('label', { class: 'check' }, carryBox('displaced'), ' Displaced pool'),
+        el('label', { class: 'check' }, carryBox('names'), ' Region & continent names'),
+        el('label', { class: 'check' }, carryBox('player_knowledge'), ' What players know (reveals, known locations)')),
+      el('p', { class: 'help' }, 'Content lands on the same hex coordinates. Anything that falls off a smaller map goes to the displaced pool.'),
+
       el('h3', {}, 'Map'),
       MAP.map((d) => slider(mapValues, d)),
       checkbox(mapValues, 'wrap', 'Wrap east–west like a globe'),
@@ -169,6 +208,14 @@ export function initBuilder({ onPublished }) {
       TERRAIN.map((d) => slider(gen, d)),
       el('div', { class: 'row' }, el('button', { onclick: useForStorms, title: 'Storms on the live world regenerate terrain with these settings' },
         '⚡ Use terrain settings for storms')),
+
+      el('h3', {}, 'Content files'),
+      el('p', { class: 'help' }, 'Save the live world\'s features, notes, bubble areas and names to a file, or add a saved file to the live world.'),
+      el('div', { class: 'row' },
+        el('a', { href: '/api/gm/export', download: '', class: 'button' }, '⬇ Export content'),
+        el('label', { class: 'button' }, '⬆ Import content…',
+          el('input', { type: 'file', accept: '.json,application/json', style: 'display:none',
+            onchange: (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; } }))),
 
       el('h3', {}, 'Biome weights'),
       el('p', { class: 'help' }, 'How common each biome is. 0 = never.'),

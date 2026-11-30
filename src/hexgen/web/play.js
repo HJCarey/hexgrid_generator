@@ -26,7 +26,7 @@ async function showDiscovered() {
   if (pane !== 'discovered') return;
   fill(panel,
     el('h2', {}, `Discovered (${pois.length})`),
-    el('p', { class: 'sub' }, 'Places your party has scouted. Portal storms can carry unprotected places away.'),
+    el('p', { class: 'sub' }, 'Places your party has found or heard of. Portal storms can carry unprotected places away.'),
     pois.length ? pois.map((p) => el('button', {
       class: 'listrow',
       onclick: () => { map.select(p.q, p.r); map.centerOnHex(p.q, p.r, Math.max(map.cam.s, 18)); setPane('details'); showHex(p.q, p.r); },
@@ -34,7 +34,7 @@ async function showDiscovered() {
     el('span', { class: 'dot', style: `background:${KIND_COLORS[p.kind] ?? KIND_COLORS.other}` }),
     el('span', { class: 'grow' },
       el('div', { class: 'name' }, p.protected ? `🛡 ${p.name}` : p.name),
-      el('div', { class: 'sub' }, `${p.kind} · ${p.biome}`)))) : el('p', { class: 'empty' }, 'Nothing yet. Go explore!'),
+      el('div', { class: 'sub' }, p.location_only ? `${p.kind} · 📍 location known, not yet visited` : `${p.kind} · ${p.biome}`)))) : el('p', { class: 'empty' }, 'Nothing yet. Go explore!'),
   );
 }
 
@@ -64,15 +64,28 @@ function showIntro() {
   );
 }
 
+function featureCard(f) {
+  const tags = [f.kind];
+  if (f.bubble) tags.push('🛡 protected by a bubble');
+  if (f.location_only) tags.push('📍 location known');
+  return el('div', { class: f.bubble ? 'card warded' : 'card' },
+    el('div', { class: 'kind' }, tags.join(' · ')),
+    el('div', { class: 'name' }, f.name),
+    f.location_only ? el('p', { class: 'sub' }, 'You know roughly where it is, but nobody has been here yet.')
+      : f.public_text && multiline(f.public_text));
+}
+
 async function showHex(q, r) {
   selected = [q, r];
   const h = await api('GET', `/api/play/hex/${q}/${r}`);
   if (pane !== 'details') return;
+  const known = h.features?.length ? [el('h3', {}, 'Known places'), h.features.map(featureCard)] : [];
   if (h.hidden) {
-    fill(panel, 
+    fill(panel,
       el('h2', {}, 'Unexplored'),
       el('div', { class: 'sub' }, `Hex ${h.q},${h.r}`),
       el('p', { class: 'empty' }, 'Nobody in the party has seen this land.'),
+      known,
     );
     return;
   }
@@ -84,20 +97,11 @@ async function showHex(q, r) {
       h.bubbles.map((b) => el('span', { class: 'badge bubble' }, `🛡 ${b}`))),
   ];
   if (h.reveal === 'biome') {
-    parts.push(el('p', { class: 'empty' }, 'Seen from afar — not yet scouted.'));
+    parts.push(el('p', { class: 'empty' }, 'Seen from afar — not yet scouted.'), known);
   } else {
     if (h.public_notes) parts.push(el('h3', {}, 'Notes'), multiline(h.public_notes));
     parts.push(el('h3', {}, 'Points of interest'));
-    if (h.features.length) {
-      for (const f of h.features) {
-        parts.push(el('div', { class: f.bubble ? 'card warded' : 'card' },
-          el('div', { class: 'kind' }, f.bubble ? `${f.kind} · 🛡 protected by a bubble` : f.kind),
-          el('div', { class: 'name' }, f.name),
-          f.public_text && multiline(f.public_text)));
-      }
-    } else {
-      parts.push(el('p', { class: 'empty' }, 'Nothing notable found.'));
-    }
+    parts.push(h.features.length ? h.features.map(featureCard) : el('p', { class: 'empty' }, 'Nothing notable found.'));
   }
   fill(panel, ...parts);
 }

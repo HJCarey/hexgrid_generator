@@ -132,7 +132,8 @@ special: rift.
    the table with an automatic backup). To do: paint biomes, draw bubbles, multiple saved worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
    To do: login.
-5. **Features & random tables.**
+5. **Features & random tables.** Features, known locations, bubbles, POI lists and content
+   carry-over are done. Random tables: requirements in [`random-events.md`](random-events.md).
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
 

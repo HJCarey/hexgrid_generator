@@ -507,10 +507,10 @@ export class HexMap {
     this._levelCache = {};
   }
 
-  _marker(q, r, [count, prot, shown, kind, name]) {
+  _marker(q, r, [count, prot, shown, kind, name, locOnly]) {
     const kindName = this.data.kinds?.[kind] ?? 'other';
-    return { q, r, count, prot, shown, kind: kindName, name, color: KIND_COLORS[kindName] ?? KIND_COLORS.other,
-      xy: hexToPixel(q, r) };
+    return { q, r, count, prot, shown, kind: kindName, name, locOnly: !!locOnly,
+      color: KIND_COLORS[kindName] ?? KIND_COLORS.other, xy: hexToPixel(q, r) };
   }
 
   _prepareBubbles() {
@@ -938,8 +938,15 @@ export class HexMap {
     const ctx = this.ctx, s = this.cam.s, gm = this.data.view === 'gm';
     const rad = (level === 0 ? Math.max(4, Math.min(9, s * 0.3)) : 4.5) / s;
     const byColor = new Map(), rings = new Path2D(), secret = new Path2D(), outline = new Path2D();
+    const hollow = new Map();  // players: places they know the rough location of, but haven't scouted
     for (const m of this.markers) {
       const [x, y] = m.xy;
+      if (m.locOnly) {
+        if (!hollow.has(m.color)) hollow.set(m.color, new Path2D());
+        dot(hollow.get(m.color), x, y, rad);
+        if (m.prot) dot(rings, x, y, rad + 2.5 / s);
+        continue;
+      }
       if (!byColor.has(m.color)) byColor.set(m.color, new Path2D());
       dot(byColor.get(m.color), x, y, rad);
       dot(outline, x, y, rad);
@@ -959,6 +966,13 @@ export class HexMap {
     ctx.stroke(outline);
     ctx.fillStyle = 'rgba(20,20,26,0.85)';
     ctx.fill(secret);
+    for (const [color, p] of hollow) {
+      ctx.fillStyle = 'rgba(15,15,20,0.75)';
+      ctx.fill(p);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5 / s;
+      ctx.stroke(p);
+    }
 
     // Names: protected places (settlements, cities) show from far out; the rest up close.
     ctx.font = `600 ${11 / s}px system-ui, sans-serif`;
@@ -969,7 +983,7 @@ export class HexMap {
     ctx.fillStyle = '#fff';
     for (const m of this.markers) {
       if (!m.name) continue;
-      const important = m.prot || m.kind === 'settlement';
+      const important = m.prot || m.kind === 'settlement' || m.locOnly;
       if (!(important ? s >= 1.2 : level === 0 && s >= 14)) continue;
       const label = m.count > 1 ? `${m.name} +${m.count - 1}` : m.name;
       const ty = m.xy[1] + rad + 4 / s;

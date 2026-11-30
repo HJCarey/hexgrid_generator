@@ -103,8 +103,11 @@ GM tools:
 - **Hide / Biome / Scouted**: paint what players can see (set the brush size with the slider).
   Right-drag pans while painting. **Fog** darkens what players can't see.
 - **⚡ Storm**: runs a portal storm. Players' screens update live.
-- Players get a **Discovered** tab listing every point of interest they've scouted (until a
-  storm carries it off).
+- Players get a **Discovered** tab listing every point of interest they've scouted or know the
+  location of (until a storm carries it off).
+- **📍 Location known** (button on a feature): players see a hollow marker and the name on their
+  map even if the hex is unexplored, like a place someone pointed out on a map. Full details still
+  need the hex scouted and the feature revealed.
 - **Scouted + reveal all features**: marks a hex scouted and shows players every feature in it.
   Features players can see are tagged "👁 players can see"; on the GM map, features still hidden
   from players have a grey centre.
@@ -114,7 +117,12 @@ GM tools:
 Sliders for every generation setting (size, layers, rift, terrain, biome weights). Press
 **Preview** to generate a draft; zoom around it like the real map. Players never see the draft.
 **Publish to table** replaces the live world (a backup of the old world file is saved next to it
-as `world.backup-<date>-<time>.json`). **Use terrain settings for storms** makes future storms
+as `world.backup-<date>-<time>.json`). **Carry over** (on by default) brings your features, hex
+notes, bubble areas, displaced pool, region names and what players know onto the new terrain, at
+the same coordinates; anything that falls off a smaller map goes to the displaced pool.
+**Export / Import content** saves all of that to a file and loads it into any world (also on the
+command line: `hexgen export world.json -o content.json`, `hexgen import world.json content.json`).
+Importing twice never duplicates anything. **Use terrain settings for storms** makes future storms
 on the live world regenerate terrain with the current terrain sliders.
 
 To stop the server, press Ctrl+C in its terminal.

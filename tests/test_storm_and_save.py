@@ -38,7 +38,7 @@ def test_storm_displaces_features_and_hides_hexes(world):
     inside, outside = sorted(h for h in world.cells if _land(world, h))[:2]
     world.add_bubble("Haven", {inside})
     world.add_feature(inside, Feature(kind="settlement", name="Haven"))
-    world.add_feature(outside, Feature(kind="ruin", name="Spire", revealed=True))
+    world.add_feature(outside, Feature(kind="ruin", name="Spire", revealed=True, known=True))
     world.cells[inside].reveal = Reveal.FULL
     world.cells[outside].reveal = Reveal.FULL
 
@@ -51,6 +51,7 @@ def test_storm_displaces_features_and_hides_hexes(world):
     assert len(world.displaced) == 1
     entry = world.displaced[0]
     assert entry.feature.name == "Spire" and entry.from_hex == outside and not entry.feature.revealed
+    assert not entry.feature.known
 
     world.place_displaced(0, inside)
     assert world.displaced == []

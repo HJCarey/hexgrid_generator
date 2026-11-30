@@ -216,6 +216,34 @@ def cmd_serve(args: argparse.Namespace) -> None:
     serve(args.world, host=args.host, port=args.port)
 
 
+def cmd_export(args: argparse.Namespace) -> None:
+    import json
+
+    from .transfer import export_content
+
+    content = export_content(load_world(args.world))
+    args.output.write_text(json.dumps(content, indent=1), encoding="utf-8")
+    count = sum(len(h["features"]) for h in content["hexes"])
+    print(f"exported {count} features, {len(content['bubbles'])} bubble areas, "
+          f"{len(content['displaced'])} displaced, {len(content['names'])} names -> {args.output}")
+
+
+def cmd_import(args: argparse.Namespace) -> None:
+    import json
+
+    from .transfer import CarryOptions, import_content
+
+    world = load_world(args.world)
+    opts = CarryOptions(player_knowledge=not args.fresh)
+    report = import_content(world, json.loads(args.content.read_text(encoding="utf-8")), opts)
+    save_world(world, args.world)
+    print(f"placed {report.features} features ({report.to_displaced} went to the displaced pool), "
+          f"{report.bubbles} bubble areas, {report.displaced} displaced, {report.names} names; "
+          f"{report.skipped} already present")
+    for note in report.notes:
+        print(f"note: {note}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="hexgen", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -286,6 +314,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="127.0.0.1 = this computer only (default); 0.0.0.0 = your whole network")
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("export", help="save a world's features, notes, bubbles and names to a file")
+    p.add_argument("world", type=Path)
+    p.add_argument("-o", "--output", type=Path, required=True)
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import", help="add exported content to a world")
+    p.add_argument("world", type=Path)
+    p.add_argument("content", type=Path)
+    p.add_argument("--fresh", action="store_true", help="hide everything from players (ignore what they knew)")
+    p.set_defaults(func=cmd_import)
 
     p = sub.add_parser("info", help="summarize a saved world")
     p.add_argument("world", type=Path)

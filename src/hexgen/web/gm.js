@@ -221,7 +221,8 @@ function showIntro() {
     data.wrap && el('p', { class: 'sub' }, 'This world wraps east–west: keep panning sideways to circle the globe.'),
     el('h3', {}, 'Map key'),
     kindKey(),
-    el('p', { class: 'sub' }, 'Gold ring = survives storms. Dark centre = players haven\'t seen it yet. '
+    el('p', { class: 'sub' }, 'Gold ring = survives storms. Dark centre = players haven\'t seen it yet (players see places '
+      + 'whose location they know as hollow rings). '
       + 'Solid gold border = bubble area with frozen terrain; dashed = terrain still shuffles.'),
     displacedSection(null),
   );
@@ -333,15 +334,21 @@ function featureCard(f, inArea) {
   return el('details', { class: 'card' + (survives ? ' warded' : '') },
     el('summary', {},
       el('div', { class: 'kind' }, el('span', { class: 'dot', style: `background:${KIND_COLORS[f.kind] ?? KIND_COLORS.other}` }), f.kind,
-        el('span', { class: f.revealed ? 'pill on' : 'pill' }, f.revealed ? '👁 players can see' : 'hidden from players')),
+        el('span', { class: f.revealed ? 'pill on' : 'pill' }, f.revealed ? '👁 revealed' : 'hidden'),
+        f.known && el('span', { class: 'pill on' }, '📍 location known')),
       el('div', { class: 'name' }, survives ? `🛡 ${f.name}` : f.name)),
     el('p', { class: 'sub' }, f.bubble ? 'Has its own bubble: stays in this hex through storms (the terrain still changes unless the hex is frozen).'
       : inArea ? 'Inside a bubble area: stays through storms.' : 'No bubble: a storm will carry it off to the displaced pool.'),
+    el('p', { class: 'sub' }, f.revealed ? 'Players see full details once the hex is scouted.'
+      : f.known ? 'Players see a marker and its name on their map, but no details.' : 'Players know nothing about it.'),
     f.public_text && el('p', { class: 'notes' }, f.public_text),
     f.private_text && el('p', { class: 'notes private' }, f.private_text),
     el('div', { class: 'row' },
       el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { revealed: !f.revealed }) },
-        f.revealed ? 'Hide from players' : 'Reveal to players'),
+        f.revealed ? 'Hide details' : 'Reveal to players'),
+      el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { known: !f.known }),
+        title: 'Players know roughly where it is (e.g. someone marked it on their map), even without scouting' },
+      f.known ? 'Forget location' : '📍 Location known'),
       el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { bubble: !f.bubble }) },
         f.bubble ? 'Remove its bubble' : '🛡 Give it a bubble'),
       el('button', {
@@ -356,6 +363,7 @@ function newFeatureForm(q, r) {
   const pub = el('textarea', { placeholder: 'Public description', oninput: markDirty });
   const priv = el('textarea', { placeholder: 'Private GM notes', oninput: markDirty });
   const bubble = el('input', { type: 'checkbox' });
+  const known = el('input', { type: 'checkbox' });
   // Settlements usually have a ward; default the box on for them.
   kind.addEventListener('change', () => { bubble.checked = kind.value === 'settlement'; });
   bubble.checked = kind.value === 'settlement';
@@ -366,13 +374,14 @@ function newFeatureForm(q, r) {
     el('label', {}, 'Public'), pub,
     el('label', {}, 'Private'), priv,
     el('label', { class: 'check' }, bubble, ' 🛡 Own bubble: the feature survives storms (terrain still shuffles)'),
+    el('label', { class: 'check' }, known, ' 📍 Players know its location (marker + name on their map)'),
     el('div', { class: 'row' }, el('button', {
       onclick: async () => {
         if (!name.value.trim()) { toast('Give the feature a name'); return; }
         dirty = false;
         await api('POST', `/api/gm/hex/${q}/${r}/features`, {
           kind: kind.value, name: name.value.trim(), public_text: pub.value, private_text: priv.value,
-          bubble: bubble.checked,
+          bubble: bubble.checked, known: known.checked,
         });
       },
     }, 'Add')));
@@ -402,7 +411,7 @@ async function showPois() {
   const kind = el('select', {}, el('option', { value: '' }, 'All kinds'), FEATURE_KINDS.map((k) => el('option', { value: k }, k)));
   kind.value = poiFilter.kind;
   const show = el('select', {},
-    el('option', { value: 'all' }, 'All'), el('option', { value: 'known' }, 'Known to players'),
+    el('option', { value: 'all' }, 'All'), el('option', { value: 'known' }, 'Known to players (any way)'),
     el('option', { value: 'secret' }, 'Not yet discovered'), el('option', { value: 'safe' }, 'Survive storms'),
     el('option', { value: 'doomed' }, 'Lost in next storm'));
   show.value = poiFilter.show;
@@ -411,7 +420,7 @@ async function showPois() {
     const text = poiFilter.text.toLowerCase();
     const rows = pois.filter((p) => (!text || p.name.toLowerCase().includes(text))
       && (!poiFilter.kind || p.kind === poiFilter.kind)
-      && ({ all: true, known: p.revealed, secret: !p.revealed, safe: p.protected, doomed: !p.protected })[poiFilter.show]);
+      && ({ all: true, known: p.revealed || p.known, secret: !p.revealed && !p.known, safe: p.protected, doomed: !p.protected })[poiFilter.show]);
     fill(list, rows.length ? rows.slice(0, 400).map(poiRow) : el('p', { class: 'empty' }, 'Nothing matches.'),
       rows.length > 400 && el('p', { class: 'sub' }, `…and ${rows.length - 400} more. Narrow the search.`));
   };
@@ -432,7 +441,7 @@ function poiRow(p) {
     el('span', { class: 'grow' },
       el('div', { class: 'name' }, p.protected ? `🛡 ${p.name}` : p.name),
       el('div', { class: 'sub' }, `${p.kind} · ${p.biome} · ${p.q},${p.r}${p.areas.length ? ` · in ${p.areas.join(', ')}` : ''}`)),
-    el('span', { class: p.revealed ? 'pill on' : 'pill' }, p.revealed ? '👁' : 'hidden'));
+    el('span', { class: p.revealed || p.known ? 'pill on' : 'pill' }, p.revealed ? '👁' : p.known ? '📍' : 'hidden'));
 }
 
 // --- bubble areas ----------------------------------------------------------------

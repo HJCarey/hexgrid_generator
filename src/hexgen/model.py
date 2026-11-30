@@ -36,6 +36,9 @@ class Feature:
     # stay in their hex through storms, even though the terrain around them
     # (the hex's biome) is reshuffled.
     bubble: bool = False
+    # Players know roughly where it is (someone pointed it out on a map), even
+    # if they haven't scouted the hex. They see a marker and its name.
+    known: bool = False
     id: str = field(default_factory=new_id)
 
 

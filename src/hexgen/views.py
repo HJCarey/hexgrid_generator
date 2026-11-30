@@ -39,9 +39,12 @@ def _terrain_key(world: World) -> tuple:
 
 
 def _marker(world: World, h: Hex, player: bool) -> list | None:
-    """[count, protected, visible to players, kind index, name] for a hex's map marker, or None.
+    """[count, protected, visible to players, kind index, name, location only] for a
+    hex's map marker, or None.
 
-    "protected" means the feature will survive a storm (own bubble, or inside a bubble area).
+    "protected" means the feature will survive a storm (own bubble, or inside a
+    bubble area). "location only" (players) means they know roughly where it is
+    but haven't scouted it.
     """
     shown = _shown_features(world, h, player)
     if not shown:
@@ -49,16 +52,17 @@ def _marker(world: World, h: Hex, player: bool) -> list | None:
     visible = len(shown) if player else len(_shown_features(world, h, True))
     in_area = any(h in b.hexes for b in world.bubbles.values())
     main = _primary(shown)
+    location_only = player and not any(_fully_shown(world, h, f) for f in shown)
     return [len(shown), int(in_area or any(f.bubble for f in shown)), visible,
-            _kind_index(main.kind), main.name]
+            _kind_index(main.kind), main.name, int(location_only)]
 
 
 def cell_patch(world: World, hexes: list[Hex], player: bool) -> list[list[int]]:
     """Compact updates for a few hexes, so browsers don't reload the whole map.
 
     Each entry: [index, tile, reveal, feature count, protected, visible to
-    players, kind index, name]. index = row * width + col; tile is -1 when
-    hidden from players.
+    players, kind index, name, location only]. index = row * width + col; tile
+    is -1 when hidden from players.
     """
     biome_index = {b: i for i, b in enumerate(world.biomes.biomes)}
     out = []
@@ -68,19 +72,24 @@ def cell_patch(world: World, hexes: list[Hex], player: bool) -> list[list[int]]:
             continue
         col, row = axial_to_offset(h)
         hidden = player and cell.reveal == Reveal.HIDDEN
-        marker = _marker(world, h, player) or [0, 0, 0, 0, ""]
+        marker = _marker(world, h, player) or [0, 0, 0, 0, "", 0]
         out.append([row * world.width + col, -1 if hidden else biome_index[cell.biome],
                     REVEAL_CODES[cell.reveal], *marker])
     return out
 
 
+def _fully_shown(world: World, h: Hex, f: Feature) -> bool:
+    """Players get full details: the feature is revealed and its hex is scouted."""
+    return f.revealed and world.cells[h].reveal == Reveal.FULL
+
+
 def _shown_features(world: World, h: Hex, player: bool) -> list[Feature]:
+    """Features on a hex's marker: all for the GM; for players, fully revealed
+    ones plus any whose location they know (even in unexplored hexes)."""
     cell = world.cells[h]
     if not player:
         return cell.features
-    if cell.reveal != Reveal.FULL:
-        return []
-    return [f for f in cell.features if f.revealed]
+    return [f for f in cell.features if f.known or _fully_shown(world, h, f)]
 
 
 def world_payload(world: World, player: bool) -> dict[str, Any]:
@@ -164,11 +173,17 @@ def poi_list(world: World, player: bool) -> list[dict[str, Any]]:
             continue
         in_area = [b.name for b in world.bubbles.values() if h in b.hexes]
         for f in shown:
+            full = _fully_shown(world, h, f)
             item = {"id": f.id, "kind": f.kind, "name": f.name, "q": h.q, "r": h.r,
-                    "biome": world.biomes[cell.biome].name,
                     "protected": f.bubble or bool(in_area)}
-            if not player:
-                item["revealed"] = f.revealed and cell.reveal == Reveal.FULL
+            if player:
+                item["location_only"] = not full
+                # Players only know the terrain if they can see the hex.
+                item["biome"] = world.biomes[cell.biome].name if cell.reveal != Reveal.HIDDEN else None
+            else:
+                item["biome"] = world.biomes[cell.biome].name
+                item["revealed"] = full
+                item["known"] = f.known
                 item["bubble"] = f.bubble
                 item["areas"] = in_area
             out.append(item)
@@ -230,12 +245,20 @@ def _build_layers(world: World, index: dict[str, int]) -> list[dict[str, Any]]:
     return out
 
 
-def _feature_dict(f: Feature, player: bool) -> dict[str, Any]:
-    d = {"id": f.id, "kind": f.kind, "name": f.name, "public_text": f.public_text, "bubble": f.bubble}
+def _feature_dict(f: Feature, player: bool, full: bool = True) -> dict[str, Any]:
+    d = {"id": f.id, "kind": f.kind, "name": f.name, "bubble": f.bubble}
     if not player:
-        d["private_text"] = f.private_text
-        d["revealed"] = f.revealed
+        d |= {"public_text": f.public_text, "private_text": f.private_text,
+              "revealed": f.revealed, "known": f.known}
+    elif full:
+        d["public_text"] = f.public_text
+    else:
+        d["location_only"] = True  # name and kind only, until they scout it
     return d
+
+
+def _player_features(world: World, h: Hex) -> list[dict[str, Any]]:
+    return [_feature_dict(f, True, _fully_shown(world, h, f)) for f in _shown_features(world, h, True)]
 
 
 def hex_payload(world: World, h: Hex, player: bool) -> dict[str, Any]:
@@ -245,7 +268,8 @@ def hex_payload(world: World, h: Hex, player: bool) -> dict[str, Any]:
     base: dict[str, Any] = {"q": h.q, "r": h.r, "col": col, "row": row,
                             "reveal": cell.reveal.value}
     if player and cell.reveal == Reveal.HIDDEN:
-        return base | {"hidden": True}
+        # Unexplored, but they may know of something here.
+        return base | {"hidden": True, "features": _player_features(world, h)}
 
     biome = world.biomes[cell.biome]
     base |= {
@@ -258,7 +282,7 @@ def hex_payload(world: World, h: Hex, player: bool) -> dict[str, Any]:
     if player:
         if cell.reveal == Reveal.FULL:
             base["public_notes"] = cell.public_notes
-            base["features"] = [_feature_dict(f, True) for f in _shown_features(world, h, True)]
+        base["features"] = _player_features(world, h)
         return base
 
     parents = []

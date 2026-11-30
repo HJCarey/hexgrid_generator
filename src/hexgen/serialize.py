@@ -32,6 +32,7 @@ def _feature_to_dict(f: Feature) -> dict[str, Any]:
         "private_text": f.private_text,
         "revealed": f.revealed,
         "bubble": f.bubble,
+        "known": f.known,
     }
 
 
