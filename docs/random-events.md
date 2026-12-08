@@ -1,6 +1,6 @@
 # Random Events — Requirements & Open Questions
 
-Status: **gathering requirements**. Nothing here is built yet. Answers go straight into this doc.
+Status: **round 1 answered; synthesis and round-2 questions at the bottom.** Nothing is built yet.
 
 ## What we know so far
 
@@ -257,3 +257,138 @@ Proposed slice human review: Given the responses to these questions, let's do so
 and talk through how your vision and mine align, and where we differ. We might need to do
 some back and forth before we get to exactly what I want to start with, but we have a good
 starting framework I think.
+
+---
+
+# Synthesis (Claude, after reading the answers and the Valtarra repo)
+
+## Where we agree
+
+- **Two kinds of content:**
+  - **Locations**: physical places in a hex, like ruins, camps, shrines or towns.
+  - **Events**: things that happen, either on the way through a hex or *at* a location.
+
+  They're rolled separately, and an event can be attached to a location ("the encounter
+  happens at the ruin"). A location can also be left with no event, so you can run your own.
+- **Entry fields** are as proposed in Q2: tier, tags, variables like `{1d6+2}`, a "unique"
+  flag, and how long it lasts.
+- **D&D 5e (2014), tier 1** (levels 1–4) for starter content. The tier field stays, so higher
+  tiers can be added later.
+- **One table per biome plus an "any biome" table.** It needs to be easy to add more later
+  (rift, political territory, more complex biomes), using tags rather than new machinery.
+- **Tables use d20 or d100 layouts** for display and printing; the app does the weighting
+  behind the scenes.
+- **Claude writes starter content offline** into files you review. A live "✨ Flesh this out"
+  button comes later, if at all.
+
+## Where my proposal was over-engineered (dropping these)
+
+| I proposed | Your answer | So v1 does |
+|---|---|---|
+| Rolling hexes automatically or lazily | Manual: you pick a hex during play and generate on the spot | A generator panel for the **selected hex** only |
+| A review/approval pipeline for batches | Roll as often as you like; what you keep is what it has | Roll → pick from options → **Use** → done (re-roll any time) |
+| A story deck with triggers and conditions | No automatic placement | Multi-part stories: using part 1 puts the later parts on a **"To place" list** you place by hand |
+| Statuses, session log, encounter journal | Not needed; the game happens at the table | Nothing. Content lives on the hex as features |
+| Displaced pool feeding back into tables | Later | Left out |
+| 250–300 entries to pre-fill the world | No pre-filling | A small sample to prove the format (see below) |
+
+One clarification on Q20: the tables still need *some* entries to roll from, even though the
+map isn't pre-filled. I'd start with **~10 locations and ~10 events each for Forest and "any
+biome"**, which is enough to test the whole flow. I'd fill in the other biomes once the format
+feels right.
+
+## Proposed v1 design
+
+1. **"Generate" tab in the hex side panel**, next to Details, Points of interest and Bubbles.
+   With a hex selected:
+   - Choose **Location** or **Event**. Biome defaults to the hex's; tier defaults to 1;
+     optional tag filter; number of options 5–10.
+   - **Roll** shows that many option cards, with variables already rolled
+     (`{1d6+2}` → "5 cultists").
+   - Each card has **Use**, **Re-roll this one** and **Edit before using**.
+   - **Use** creates a feature on the hex, hidden from players, using the existing reveal and
+     known-location controls.
+   - Rolling an **Event** with a location selected attaches it to that location.
+2. **"Tables" top-level tab** (like World builder): browse each biome's tables as a d20/d100
+   list, and add, edit or remove entries.
+3. **Story threads.** An entry can have **parts**. Using part 1 adds the remaining parts to a
+   **"To place"** list. That list sits next to the displaced pool, which already works the same
+   way: it holds things waiting to be put on the map. You place the parts by hand whenever the
+   story calls for it.
+4. **Party tokens.** One or more named, coloured markers. The GM moves them with "Move party
+   here" on a hex, or by dragging. Players can't move them.
+5. **Storage: a content pack in the campaign repo.** See Q7 below.
+
+### Q7 storage: proposal
+
+Keep the tables **in the campaign repo (Valtarra)**. hexgen just points at a folder:
+`hexgen serve world.json --content ../valtarra`. To make this work with any campaign:
+
+- The campaign repo has a small manifest, for example `hexgen.toml`, saying where the tables
+  are.
+- **One Markdown file per entry, with front matter.** This matches Valtarra's own conventions
+  (one entity per file, IDs from filenames, front matter). It also means you, the Valtarra
+  agent and hexgen can all read and edit the same files:
+
+```markdown
+---
+type: location            # location | event
+name: The Drowned Chapel
+biomes: [swamp, forest]
+weight: uncommon          # common ×4 · uncommon ×2 · rare ×1
+tier: 1
+tags: [undead, ruin]
+unique: false
+lasts: until-storm        # until-storm | permanent | one-shot
+status: draft             # Valtarra's own status field: draft until you approve it
+---
+
+## Hook
+A bell tolls somewhere beneath the black water.
+
+## GM notes
+{1d4+1} drowned acolytes (use zombie stats) guard a sunken reliquary…
+```
+
+- Editing in the app writes these files. You commit them in the campaign repo as usual.
+- A different campaign just needs its own folder and manifest. The same code works.
+
+Cost: modest. It's a file reader/writer plus a manifest, so it's barely more work than keeping
+tables in this repo. I think it's worth doing from the start.
+
+## Things I noticed in Valtarra that affect the tool
+
+- **Name mismatch:** the tool calls the rift biome **"Astral Rift"**, but Valtarra calls it
+  **the Void Rift** (the Void Realm is the *inverse* of the Astral Realm). It should probably be
+  renamed.
+- **Scale:** Valtarra says the Rift is "a few miles wide", but the tool draws it 7–10 hexes
+  wide. At ~6 miles per hex that's 40–60 miles. Either the hexes include the tainted land around
+  the chasm, or hexes are smaller, or it's simply a gameplay choice.
+- **Biome names:** Valtarra's notes use *plains, forest, ice, swamp, mountains, dunes*. The
+  tool has *grassland, forest, hills, mountains, desert, tundra, taiga, jungle, swamp, ocean*.
+  We should agree one list, since tables are keyed by biome.
+- **Seeds for starter content** already exist in `campaign/encounters/biome-encounters.md`:
+  forest has bandits, wolves, kobolds and gnolls; plains has ankhegs and undead; ice has wolves
+  and bears; mountains has orcs. There are also the Thossian Scouts' four-day post-storm patrols,
+  salvage expeditions, Void Nomad airships, rift creatures that can't survive long outside the
+  Rift, and druid territory.
+- **Future map idea from canon:** druid circles *reverse* the bubble, so their whole territory
+  travels together during a storm. That could become a "travelling bubble" type: the area keeps
+  its contents and terrain, but moves somewhere new.
+- **Valtarra's rules for AI agents:** don't invent canon; mark undecided things as drafts or
+  ideas; the whole repo is GM-only. Generated table entries are invented content, so they'd go in
+  with `status: draft` until you approve them.
+
+## Round 2 questions
+
+1. **Storage:** put the content pack in Valtarra (my suggestion) or keep it in this repo? If
+   Valtarra, should I write there directly on a branch, or hand files to its agent and let it
+   add them?
+2. **Rift name:** rename the tool's biome to "Void Rift"? And are you happy with the rift's width
+   versus "a few miles"?
+3. **Biome list:** which names win? Should the tool adopt Valtarra's (plains, ice, dunes…), or
+   should Valtarra adopt the tool's? Do you want hills, taiga, jungle and ocean?
+4. **Events at locations:** can a location hold more than one event, or exactly zero or one?
+5. **Party tokens:** can players see where their own party token is?
+6. **In-app editing:** is editing the tables inside the app needed in v1, or is it fine to edit
+   them as files (with me or the Valtarra agent) at first, with an in-app editor next?
