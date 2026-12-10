@@ -16,7 +16,7 @@ def biomes():
 def test_default_biomes_load(biomes):
     assert "forest" in biomes.generated()
     assert biomes.rift not in biomes.generated()
-    assert biomes.affinity("forest", "grassland") == biomes.affinity("grassland", "forest")
+    assert biomes.affinity("forest", "plains") == biomes.affinity("plains", "forest")
 
 
 def test_same_seed_same_world(biomes):
@@ -122,8 +122,8 @@ def test_regions_grow_across_the_wrap_seam(biomes):
 
 
 def test_weight_override_removes_biome(biomes):
-    world = create_world(30, 20, biomes, GenParams(weight_overrides={"ocean": 0}, speckle=0.1), seed=9)
-    assert "ocean" not in {c.biome for c in world.cells.values()}
+    world = create_world(30, 20, biomes, GenParams(weight_overrides={"water": 0}, speckle=0.1), seed=9)
+    assert "water" not in {c.biome for c in world.cells.values()}
 
 
 def test_no_rift_option(biomes):

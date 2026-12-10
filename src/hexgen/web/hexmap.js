@@ -128,6 +128,8 @@ function dot(p, x, y, rad) { p.moveTo(x + rad, y); p.arc(x, y, rad, 0, Math.PI *
 function arcAt(p, x, y, rad, a0, a1) { p.moveTo(x + rad * Math.cos(a0), y + rad * Math.sin(a0)); p.arc(x, y, rad, a0, a1); }
 
 const GLYPHS = {
+  // The default set is forest, plains, mountains, desert, water and snow. The
+  // others (taiga, jungle, hills, swamp) are kept for custom biome sets.
   forest: { fill: true, draw(p, x, y, t) {
     const j = (t - 0.5) * 0.2;
     tree(p, x - 0.36 + j, y + 0.12, 0.3, 0.38); tree(p, x + 0.3, y + 0.18 - j, 0.3, 0.38); tree(p, x + j, y - 0.3, 0.3, 0.38);
@@ -156,7 +158,7 @@ const GLYPHS = {
     p.moveTo(x - 0.5, y + j); p.quadraticCurveTo(x - 0.1, y - 0.25 + j, x + 0.3, y + j);
     p.moveTo(x - 0.15, y + 0.35); p.quadraticCurveTo(x + 0.2, y + 0.12, x + 0.5, y + 0.3);
   } },
-  ocean: { draw(p, x, y, t) {
+  water: { draw(p, x, y, t) {
     const j = (t - 0.5) * 0.25;
     for (const [ox, oy, w] of [[j, -0.15, 0.45], [-j, 0.22, 0.32]]) {
       p.moveTo(x + ox - w, y + oy);
@@ -173,13 +175,18 @@ const GLYPHS = {
       p.moveTo(x + ox, y + 0.2); p.lineTo(x + ox + 0.14, y - 0.1);
     }
   } },
-  tundra: { draw(p, x, y, t) {
+  snow: { draw(p, x, y, t) {
+    // Little six-pointed flakes.
     const j = (t - 0.5) * 0.3;
-    for (const [ox, oy] of [[-0.35, -0.1], [0.1 + j, -0.3], [0.3, 0.1], [-0.1, 0.3 - j]]) {
-      p.moveTo(x + ox - 0.12, y + oy); p.lineTo(x + ox + 0.12, y + oy);
+    for (const [ox, oy, rad] of [[-0.3, -0.05 + j, 0.13], [0.22 + j, -0.28, 0.1], [0.18, 0.27, 0.12]]) {
+      for (let i = 0; i < 3; i++) {
+        const a = (i * Math.PI) / 3;
+        p.moveTo(x + ox - Math.cos(a) * rad, y + oy - Math.sin(a) * rad);
+        p.lineTo(x + ox + Math.cos(a) * rad, y + oy + Math.sin(a) * rad);
+      }
     }
   } },
-  grassland: { draw(p, x, y, t) {
+  plains: { draw(p, x, y, t) {
     const j = (t - 0.5) * 0.3;
     for (const [ox, oy] of [[-0.3 + j, 0.05], [0.25, -0.2 - j], [0.15 - j, 0.32]]) {
       p.moveTo(x + ox - 0.08, y + oy - 0.1); p.lineTo(x + ox, y + oy + 0.05); p.lineTo(x + ox + 0.08, y + oy - 0.1);
@@ -440,7 +447,7 @@ export class HexMap {
     const n = d.width * d.height;
     const radii = d.layer_radii || [];
     this.colors = d.biomes.map((b) => [0.93, 1, 1.06].map((f) => shade(b.color, f)));
-    this.glyphColors = d.biomes.map((b, i) => (b.id === 'ocean' ? shade(b.color, 1.5)
+    this.glyphColors = d.biomes.map((b, i) => (b.id === 'water' ? shade(b.color, 1.5)
       : i === d.rift_index ? '#f3e8ff' : shade(b.color, 0.62)));
     this.variant = new Uint8Array(n);
     this.rand = new Float32Array(n);

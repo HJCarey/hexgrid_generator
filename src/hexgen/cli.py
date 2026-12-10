@@ -39,7 +39,7 @@ def _add_gen_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--speckle", type=float, default=d.speckle,
                    help=f"chance per hex of a small odd patch (default {d.speckle:g})")
     p.add_argument("--weight", action="append", default=[], metavar="BIOME=W",
-                   help="override a biome's weight, e.g. --weight ocean=0 (repeatable)")
+                   help="override a biome's weight, e.g. --weight water=0 (repeatable)")
     p.add_argument("--layers", default="3,2", metavar="R1,R2",
                    help="cluster radius of each layer above play: regions, continents "
                         "(default 3,2 = 37-hex regions, 19-region continents)")

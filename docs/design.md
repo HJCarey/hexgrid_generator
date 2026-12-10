@@ -90,7 +90,7 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 - Region growing: scatter seed points, assign each a biome, grow regions outward with noise
   for organic borders.
-- A biome-affinity table biases neighbours (taiga next to tundra, not next to desert).
+- A biome-affinity table biases neighbours (snow next to mountains, not next to desert).
 - Tunable parameters: region size, variance, border raggedness, biome weights.
 - Every generation is seeded so results are reproducible.
 - **Draft → publish** workflow: the GM generates/edits a draft, previews it, then pushes it
@@ -111,11 +111,12 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ### Biomes (starting list, will change)
 
-Current default list: grassland, forest, jungle, desert, tundra, taiga, swamp, mountains, hills,
-ocean/lake, plus the special Void Rift.
+**Decided:** six simple biomes: forest, plains, mountains, desert, water, snow, plus the
+special Void Rift. Details and more biomes come later.
 
-**Decided (next build step):** cut the default list to six simple biomes: forest, plains,
-mountains, desert, water, snow (plus the rift). Details and more biomes come later.
+Worlds saved with the old ten-biome default are converted when loaded: grassland and hills →
+plains; jungle, taiga and swamp → forest; tundra → snow; ocean → water. Worlds that use a
+custom biome file (`--biomes`) are left alone.
 
 ### Features & events
 

@@ -20,8 +20,23 @@ from .model import (
 )
 from .params import GenParams, RiftParams
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
+# The ten-biome default set used before format 3, and where each old biome went
+# when the default was cut to six (forest, plains, mountains, desert, water, snow).
+LEGACY_BIOMES = {
+    "grassland": "plains",
+    "hills": "plains",
+    "forest": "forest",
+    "jungle": "forest",
+    "taiga": "forest",
+    "swamp": "forest",
+    "mountains": "mountains",
+    "desert": "desert",
+    "tundra": "snow",
+    "ocean": "water",
+    "rift": "rift",
+}
 
 
 def _migrate_biomes(biomes: dict[str, Any]) -> dict[str, Any]:
@@ -101,6 +116,34 @@ def _upgrade(data: dict[str, Any]) -> dict[str, Any]:
         data["wrap"] = False
         data["regions"] = [{"level": 1, "hex": k, **r} for k, r in data.get("regions", {}).items()]
         data["format_version"] = 2
+    if data.get("format_version") == 2:
+        data = _upgrade_legacy_biomes(dict(data))
+        data["format_version"] = 3
+    return data
+
+
+def _upgrade_legacy_biomes(data: dict[str, Any]) -> dict[str, Any]:
+    """Worlds made with the old ten-biome default set switch to the six-biome one.
+
+    Each old biome becomes its nearest new one (see LEGACY_BIOMES), in the map,
+    the storm history and the per-biome weight overrides. Worlds that use a
+    custom biome set (--biomes) are left alone.
+    """
+    if set(data["biomes"].get("biomes", {})) != set(LEGACY_BIOMES):
+        return data
+    new = lambda b: LEGACY_BIOMES.get(b, b)  # noqa: E731
+    data["biomes"] = BiomeSet.load().to_dict()
+    data["cells"] = {k: {**c, "biome": new(c["biome"])} for k, c in data["cells"].items()}
+    data["history"] = [{**e, "biomes": {k: new(b) for k, b in e["biomes"].items()}}
+                       for e in data.get("history", [])]
+    gen = dict(data.get("gen_params", {}))
+    if gen.get("weight_overrides"):
+        merged: dict[str, float] = {}
+        for b, w in gen["weight_overrides"].items():
+            if b in LEGACY_BIOMES:  # several old biomes can share a new one: keep the largest
+                merged[new(b)] = max(w, merged.get(new(b), w))
+        gen["weight_overrides"] = merged
+        data["gen_params"] = gen
     return data
 
 
