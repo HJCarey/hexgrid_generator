@@ -1,13 +1,14 @@
 # Character Sheets and Player Login — Design Proposal
 
-Status: **proposal, nothing decided yet.** Questions for Jake are at the bottom. No app code
-has been written for this.
+Status: **proposal, round 1 answered.** Jake's decisions are recorded at the bottom and folded
+into the sections below. No app code has been written for this.
 
 ## Goal
 
 - A **Characters** tab in both the GM view and the player view.
-- Sheets are 5e (2014) basics from the SRD. **Tracking only**: no rules automation, no dice
-  math, nothing computed for you unless we agree on a tiny display helper (see Q4).
+- Sheets are 5e (2014) basics from the SRD. **Tracking only**: no rules automation and no dice
+  rolling. The one exception is ability modifiers and skill/save bonuses, which are shown
+  computed (see "Computed values").
 - The GM can create, edit and delete any sheet, and assigns each sheet to a player.
 - All data lives on the host. The player's browser keeps only a login cookie, so a returning
   player gets the same character on any device.
@@ -126,8 +127,8 @@ easy to copy or back up, and avoids rewriting everyone's sheet for one HP change
 - A sheet has an **owner**: one player account, or nobody (an unassigned or NPC sheet).
 - The GM creates sheets, edits any field of any sheet, assigns or reassigns the owner, and
   deletes sheets (with a confirm, and a `.deleted` copy kept on disk).
-- A player sees and edits the sheet(s) assigned to them. Whether they can see other players'
-  sheets is Q3.
+- A player sees and edits every field of the sheets assigned to them, and **can't see other
+  players' sheets at all** (the server never sends them). A player can own several sheets.
 - A **GM notes** field on each sheet is never sent to players (filtered server-side, like hex
   private notes).
 - Edits are pushed live: when the GM changes Sam's HP, Sam's screen updates, and vice versa.
@@ -139,11 +140,30 @@ Everything is a plain field you type into or tick. Nothing is calculated.
 **Header**: character name, class(es) and levels (a list, so multiclassing is just two rows),
 race, background, alignment, experience points, inspiration (checkbox).
 
-**Abilities**: STR, DEX, CON, INT, WIS, CHA, each with a score and a modifier field.
+**Abilities**: STR, DEX, CON, INT, WIS, CHA, each with a score. The modifier is shown
+computed.
 
 **Saves and skills**: for each of the 6 saves and 18 skills, a proficiency marker
-(none / proficient / expertise) and a bonus field. Also proficiency bonus and passive
-Perception.
+(none / proficient / expertise for skills; none / proficient for saves) and an optional
+**misc** bonus. The total is shown computed. Also proficiency bonus and passive Perception.
+
+### Computed values
+
+The only math on the sheet, all display-only (nothing is stored except what you type):
+
+| Shown | Formula | Can override? |
+|---|---|---|
+| Ability modifier | `floor((score − 10) / 2)` | No need |
+| Proficiency bonus | from total character level: +2 at 1–4, +3 at 5–8, +4 at 9–12, +5 at 13–16, +6 at 17–20 | Yes, type a number to replace it |
+| Save total | ability mod + (proficient ? prof. bonus : 0) + misc | Via misc |
+| Skill total | ability mod + prof. bonus × (0, 1 or 2 for expertise) + misc | Via misc |
+| Passive Perception | 10 + Perception total | Via a misc field |
+
+On screen each skill is one compact row: a proficiency dot you click to cycle
+(○ none → ● proficient → ◉ expertise), the skill name with its ability in small text, and
+the total in bold, e.g. `● Athletics (Str) +5`. Clicking the total opens the misc box for
+odd cases like Jack of All Trades or a magic item. The player only ever enters scores and
+ticks dots. Each skill's ability is fixed by the SRD list (no per-skill ability switch in v1).
 
 **Combat**: armor class, initiative, speed, hit point maximum, current HP, temporary HP,
 hit dice (total and remaining, e.g. `3d10`), death saves (3 successes, 3 failures).
@@ -182,9 +202,11 @@ attribution line it asks for. We use only names and labels, not rules text.
   "classes": [{"name": "Fighter", "level": 3}],
   "race": "Dwarf", "background": "Soldier", "alignment": "LN", "xp": 900,
   "inspiration": false,
-  "abilities": {"str": {"score": 16, "mod": 3}, "dex": {"score": 12, "mod": 1}, …},
-  "saves":  {"str": {"prof": true, "bonus": 5}, …},
-  "skills": {"athletics": {"prof": "proficient", "bonus": 5}, …},
+  "abilities": {"str": 16, "dex": 12, "con": 15, "int": 8, "wis": 13, "cha": 10},
+  "prof_bonus": null,           // null = from level; a number overrides it
+  "saves":  {"str": {"prof": true, "misc": 0}, …},
+  "skills": {"athletics": {"prof": 1, "misc": 0}, …},   // prof 0, 1 or 2 (expertise)
+  "passive_perception_misc": 0,
   "combat": {"ac": 18, "initiative": 1, "speed": 25,
              "hp": {"max": 28, "current": 21, "temp": 0},
              "hit_dice": {"total": "3d10", "remaining": 2},
@@ -247,8 +269,9 @@ Sam. Choose a passphrase", twice.
 **Player view**: a new top-level tab bar, **Map | Character**. The Character tab shows the
 player's sheet as a single scrolling page laid out in cards (Header, Abilities, Combat, …) that
 stacks into one column on a phone. HP has big − / + buttons and a number box, because that's
-the field changed most mid-session. If the player has no sheet yet: "Your GM hasn't given you a
-character yet." Small "Logged in as Sam · Log out" in the header.
+the field changed most mid-session. If the player has several sheets, a row of
+name chips at the top switches between them (the last one used opens by default). If the player
+has no sheet yet: "Your GM hasn't given you a character yet." Small "Logged in as Sam · Log out" in the header.
 
 **GM view**: a new top-level tab, **Characters**, next to Map and World builder.
 - Left: the sheet list, each row showing name, class/level, HP and owner, with a **New sheet**
@@ -263,30 +286,53 @@ The sheet UI is a new `web/sheet.js` module shared by both views, so the two nev
 
 ## Part 3: Playing beyond your home network
 
-Since the game runs over Discord, friends are probably not on your Wi-Fi. Options, best first:
+**Decided**: players are remote and shouldn't have to install anything, so it has to be a
+normal `https://` web link.
 
-1. **Tailscale (recommended for a small fixed group).** A free-for-personal-use private network.
-   You and each friend install the Tailscale app and you share the machine with them; they open
-   `http://your-pc:8000/play`. **Nothing is exposed to the public internet at all**, traffic is
-   encrypted, and there's no router setup. Cost: each friend installs one app and makes an
-   account.
-2. **Cloudflare Tunnel.** A small program on your PC gives you a public `https://` address
-   without opening router ports. Friends need nothing installed. The app is now on the public
-   internet, so the login in Part 1 is doing real work; Cloudflare Access can add a second gate
-   (e.g. an emailed code) in front of it if you want belt and braces. Needs a domain on
-   Cloudflare.
-3. **Port forwarding plus a reverse proxy (Caddy) for HTTPS.** Works, but exposes your home IP
-   and a port, and you maintain it. Not recommended unless you already run things this way.
+### Is forwarding a port safe enough?
 
-**Never** port-forward the plain `hexgen serve` port directly: passphrases would cross the
-internet unencrypted.
+**With HTTPS in front, yes. Without it, no.** The login design itself is fine on the open
+internet: invite links are one-time and unguessable, passphrases are hashed, guessing is
+rate-limited, and there's no sign-up page. What breaks it is plain `http://`: the passphrase,
+the invite link and the login cookie all cross the internet readable by anyone on the path
+(public Wi-Fi, for example), and a stolen cookie is as good as the passphrase. So the rule is
+simply: **forward a port only to something that speaks HTTPS**, never to `hexgen serve`
+itself.
 
-App-side settings for this: `--host` stays `127.0.0.1` by default; a `--public-url
-https://…` option sets the expected `Origin`, turns on `Secure` cookies, and builds correct
-invite links. The README gets a short "Playing online" section for whichever option you choose.
+### The two good setups
+
+**Option 1 (recommended for Jake): port forward + Caddy + a free DuckDNS name.**
+Uses router skills you already have, costs nothing, and takes about 20 minutes.
+1. Get a free name like `valtarra.duckdns.org` at duckdns.org and run its small updater so the
+   name follows your home IP.
+2. Install [Caddy](https://caddyserver.com) (one program, Windows or Linux). Its whole config
+   file is two lines:
+   ```
+   valtarra.duckdns.org {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+   Caddy gets and renews a real HTTPS certificate from Let's Encrypt by itself.
+3. Forward ports **443** and **80** on the router to that machine (80 is only used for the
+   certificate check and redirecting to HTTPS). Keep `hexgen serve` on `127.0.0.1`, so the app
+   itself is never reachable except through Caddy.
+4. Start the app with `--public-url https://valtarra.duckdns.org`.
+Trade-offs: your home IP is visible to anyone who looks up the name, and the open port gets
+the usual background noise from internet scanners (which hit the login page and go nowhere).
+
+**Option 2: Cloudflare Tunnel.** No router ports at all and your home IP stays hidden;
+Cloudflare handles HTTPS. Needs a domain you've added to Cloudflare (about $10 a year), plus
+the `cloudflared` program on your PC. Slightly more setup the first time, less to think about
+afterwards. A good upgrade later if you want it.
+
+Either way the README gets a step-by-step "Playing online" section, and the app gets:
+`--public-url https://…` (sets the expected `Origin`, turns on `Secure` cookies, builds correct
+invite links) and trusts `X-Forwarded-*` headers only from `127.0.0.1`, i.e. from Caddy or
+`cloudflared` on the same machine.
 
 Plus a few cheap habits: keep `campaign/accounts.json` out of git and out of shared folders,
-and back up the `campaign/` folder with the world file.
+back up the `campaign/` folder with the world file, and if you ever think a link or passphrase
+leaked, "New link" for that player (or "Log out everywhere") fixes it.
 
 ---
 
@@ -314,19 +360,18 @@ first.
 
 ---
 
-## Questions for Jake
+## Decisions (round 1, Jake, 2026-12-10)
 
-1. **Where are your players?** All on your home network, or remote (Discord suggests remote)?
-   If remote: would your friends be OK installing Tailscale (recommended), or do you want a
-   plain web link (Cloudflare Tunnel)?
-2. **Login style**: OK with GM-issued invite links plus a passphrase each (option D)? The simpler
-   alternative is one shared table password and then pick your name (option B).
-3. **Seeing other sheets**: can players see each other's sheets? Options: no; a read-only
-   party summary (name, class, level, AC, HP); or full read-only sheets.
-4. **Modifiers**: fully typed by hand (strictly no automation), or show the ability modifier
-   next to the score automatically? That's the only bit of math I'd consider, and I'd leave it
-   out unless you want it.
-5. **One character each, or several?** E.g. a backup character, a familiar or sidekick sheet.
-   The data model allows several per player either way; this only affects the player screen.
-6. **Locked fields**: can players edit everything on their own sheet, or should some fields
-   (XP, level) be GM-only?
+1. **Players are remote** and shouldn't install anything, so it's a normal HTTPS link.
+   Recommended: port forward + Caddy + DuckDNS (Part 3); Cloudflare Tunnel is the alternative.
+2. **GM-issued invite links plus a passphrase each.**
+3. **Players can't see other players' sheets.**
+4. **Ability modifiers and skill/save totals are computed**; players enter scores and tick
+   proficiency (see "Computed values").
+5. **Players can have several sheets.**
+6. **Players can edit every field of their own sheets.** No locked fields.
+
+## Open questions
+
+- Option 1 (Caddy + DuckDNS) or Option 2 (Cloudflare Tunnel)? Only affects the README guide and
+  can be decided when we get to step 4.
