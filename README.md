@@ -8,7 +8,7 @@ app (GM view + player view with a pannable, zoomable map).
 
 ## Example output
 
-A 96×56 wrapping world, seed 7. The purple band is the astral rift, a wide tear from the north
+A 96×56 wrapping world, seed 7. The purple band is the Void Rift, a wide tear from the north
 edge to the south edge that splits the world into east and west:
 
 | GM play layer | Region layer (37 play hexes each) | Continent layer (19 regions each) |

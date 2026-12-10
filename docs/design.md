@@ -14,10 +14,11 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ## World rules the software must model
 
-- A fixed **rift** (visible on every layer) that runs from the north edge of the map to the
+- A fixed **rift**, the **Void Rift** (visible on every layer), that runs from the north edge of the map to the
   south edge, splitting the world into east and west. Its angle, position and meander are set by
   the GM (default: leaning 20° so it runs south-east). It's a wide tear (7–10 hexes by default,
-  swelling and narrowing) that's a real obstacle to cross.
+  swelling and narrowing) that's a real obstacle to cross. Valtarra's notes call it "a few
+  miles wide"; 7–10 hexes is a gameplay choice for now and may be revisited along with hex size.
 - The world is a **globe**: the map wraps east–west (the poles don't wrap). The poles are
   ordinary terrain and get shuffled like everywhere else. It's drawn as an
   equirectangular map (columns = longitude, rows = latitude).
@@ -110,16 +111,34 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ### Biomes (starting list, will change)
 
-Grassland, forest, jungle, desert, tundra, taiga, swamp, mountains, hills, ocean/lake. Plus
-special: rift.
+Current default list: grassland, forest, jungle, desert, tundra, taiga, swamp, mountains, hills,
+ocean/lake, plus the special Void Rift.
+
+**Decided (next build step):** cut the default list to six simple biomes: forest, plains,
+mountains, desert, water, snow (plus the rift). Details and more biomes come later.
 
 ### Features & events
 
 - A hex contains zero or more typed **features**: settlement, ruin, lair, wandering group,
   event, etc. Each has public/private text and its own visibility.
 - v1: weighted **random tables** (per biome, editable data files) for rolling features/events.
+  Full requirements and decisions: [`random-events.md`](random-events.md).
 - Later: a pluggable generator interface, with an **LLM-backed generator** that writes
   scenarios from the biome, nearby features, and campaign style notes.
+
+### Repos and campaign content
+
+- **This repo** holds the tooling: map, generator, future character sheets, the table format,
+  and a small set of generic sample entries that double as templates.
+- **The campaign repo** (Valtarra) holds the campaign's own tables and lore. The tool reads
+  them from a folder, so it works with any campaign set up the same way.
+- Tables are edited as files (by hand or with an AI agent), not in the app, for now.
+- AI may propose new content; the GM verifies it. Generated entries start as `status: draft`.
+
+### Party tokens
+
+- One or more named party tokens, moved by the GM only. Players can see them.
+- Tokens stay where they are during a storm. If a party is carried off, the GM moves it by hand.
 
 ## Milestones
 
@@ -129,11 +148,13 @@ special: rift.
 3. 🟡 **Backend + GM UI** — done: pan/zoom map with automatic layer switching, hex/region/
    continent inspector, notes, features, reveal painting, displaced pool, storm button, and a
    **World builder** tab (sliders for every generation setting, preview a draft, publish it to
-   the table with an automatic backup). To do: paint biomes, draw bubbles, multiple saved worlds.
+   the table with an automatic backup), biome painting and bubble areas. To do: multiple saved
+   worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
    To do: login.
 5. **Features & random tables.** Features, known locations, bubbles, POI lists and content
-   carry-over are done. Random tables: requirements in [`random-events.md`](random-events.md).
+   carry-over are done. Next: the hex generator (Locations and Events), party tokens and story
+   threads. Requirements in [`random-events.md`](random-events.md).
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
 
@@ -143,7 +164,5 @@ special: rift.
 
 ## Open questions
 
-
 - Should players keep a stale "remembered" view of hexes after a storm, or do they reset to
   hidden (current default)?
-- Frontend framework/rendering library (leaning Svelte + PixiJS; decide at Milestone 3).

@@ -201,7 +201,7 @@ export function initBuilder({ onPublished }) {
       checkbox(mapValues, 'wrap', 'Wrap east–west like a globe'),
 
       el('h3', {}, 'Rift'),
-      checkbox(rift, 'enabled', 'Generate the astral rift'),
+      checkbox(rift, 'enabled', 'Generate the Void Rift'),
       RIFT.map((d) => slider(rift, d)),
 
       el('h3', {}, 'Terrain'),

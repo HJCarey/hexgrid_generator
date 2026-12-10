@@ -33,7 +33,7 @@ class GenParams:
 
 @dataclass
 class RiftParams:
-    """Shape of the astral rift. It runs from the top (north) edge of the map to
+    """Shape of the Void Rift. It runs from the top (north) edge of the map to
     the bottom (south) edge, splitting the world into east and west."""
 
     enabled: bool = True

@@ -205,7 +205,7 @@ def generate_biomes(
 
 
 def generate_rift(grid: Grid, rng: random.Random, params: RiftParams | None = None) -> set[Hex]:
-    """The astral rift: a wide tear from the north edge of the map to the south edge.
+    """The Void Rift: a wide tear from the north edge of the map to the south edge.
 
     It splits the world into east and west. The centre line leans by
     `params.angle` degrees from vertical, crosses the middle of the map at

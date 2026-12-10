@@ -288,7 +288,7 @@ async function showHex(q, r) {
     el('h2', {}, h.biome_name),
     el('div', { class: 'sub' }, `Hex ${h.q},${h.r} · col ${h.col}, row ${h.row}`),
     el('div', { class: 'badges' },
-      h.rift && el('span', { class: 'badge rift' }, 'Astral rift'),
+      h.rift && el('span', { class: 'badge rift' }, 'Void Rift'),
       [...h.parents].reverse().map((p) => el('button', {
         class: 'link',
         onclick: () => { map.selectCell(p.level, p.q, p.r); showCell(p.level, p.q, p.r); },

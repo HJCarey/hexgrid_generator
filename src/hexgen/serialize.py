@@ -23,6 +23,14 @@ from .params import GenParams, RiftParams
 FORMAT_VERSION = 2
 
 
+
+def _migrate_biomes(biomes: dict[str, Any]) -> dict[str, Any]:
+    """Upgrade biome sets from older saves. The rift was renamed "Astral Rift" -> "Void Rift"."""
+    rift = biomes.get("biomes", {}).get(biomes.get("rift", "rift"))
+    if rift and rift.get("name") == "Astral Rift":
+        rift["name"] = "Void Rift"
+    return biomes
+
 def _feature_to_dict(f: Feature) -> dict[str, Any]:
     return {
         "id": f.id,
@@ -119,7 +127,7 @@ def world_from_dict(data: dict[str, Any]) -> World:
     return World(
         width=data["width"],
         height=data["height"],
-        biomes=BiomeSet.from_dict(data["biomes"]),
+        biomes=BiomeSet.from_dict(_migrate_biomes(data["biomes"])),
         cells=cells,
         rift={Hex.parse(h) for h in data.get("rift", [])},
         gen_params=GenParams.from_dict(data.get("gen_params", {})),

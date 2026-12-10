@@ -93,7 +93,7 @@ async function showHex(q, r) {
     el('h2', {}, h.biome_name),
     el('div', { class: 'sub' }, `Hex ${h.q},${h.r}`),
     el('div', { class: 'badges' },
-      h.rift && el('span', { class: 'badge rift' }, 'Astral rift'),
+      h.rift && el('span', { class: 'badge rift' }, 'Void Rift'),
       h.bubbles.map((b) => el('span', { class: 'badge bubble' }, `🛡 ${b}`))),
   ];
   if (h.reveal === 'biome') {

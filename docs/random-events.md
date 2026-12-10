@@ -1,6 +1,7 @@
 # Random Events — Requirements & Open Questions
 
-Status: **round 1 answered; synthesis and round-2 questions at the bottom.** Nothing is built yet.
+Status: **rounds 1 and 2 answered. The current plan is "Proposed v1 design" in the synthesis, as
+amended by "Round 2 answers" at the bottom.** Nothing is built yet.
 
 ## What we know so far
 
@@ -246,7 +247,7 @@ A20: Again, I don't want to automatically fill all the hexes with pregenerated c
 we get to the hexes in real world game time, I'll fill the hexes by using the hex-generator
 tool that we're trying to build out here.
 
-## Proposed first slice (once we've answered the above)
+## Proposed first slice (superseded by the synthesis below)
 
 1. An entry format and a tables library file, with import and export.
 2. An "Events" tab: browse and edit tables, and add, remove or edit entries.
@@ -309,8 +310,9 @@ feels right.
    - **Use** creates a feature on the hex, hidden from players, using the existing reveal and
      known-location controls.
    - Rolling an **Event** with a location selected attaches it to that location.
-2. **"Tables" top-level tab** (like World builder): browse each biome's tables as a d20/d100
-   list, and add, edit or remove entries.
+2. ~~**"Tables" top-level tab** (like World builder): browse each biome's tables as a d20/d100
+   list, and add, edit or remove entries.~~ Dropped for v1 (round 2, Q6): tables are edited as
+   files.
 3. **Story threads.** An entry can have **parts**. Using part 1 adds the remaining parts to a
    **"To place"** list. That list sits next to the displaced pool, which already works the same
    way: it holds things waiting to be put on the map. You place the parts by hand whenever the
@@ -392,3 +394,26 @@ tables in this repo. I think it's worth doing from the start.
 5. **Party tokens:** can players see where their own party token is?
 6. **In-app editing:** is editing the tables inside the app needed in v1, or is it fine to edit
    them as files (with me or the Valtarra agent) at first, with an in-app editor next?
+
+---
+
+# Round 2 answers (GM, 2026-12-10)
+
+General notes from the GM:
+
+- **Void Rift** is the official name; don't use "Astral Rift". *(Done: renamed in the tool.
+  Older saves are upgraded when loaded.)*
+- Biome names were placeholders. Start with normal biomes and expand later.
+- AI agents *can* propose new content, and bouncing ideas back and forth is expected. The GM
+  verifies anything invented before it becomes canon.
+
+1. **Storage:** tooling, mapping and future character sheets live in this repo; campaign
+   details live in Valtarra. Keep a small set of generic sample entries in this repo as
+   templates, and read the campaign's own tables from the campaign repo. Any campaign set up the
+   same way works.
+2. **Rift width:** keep 7–10 hexes for now and revisit later (hex size may change too).
+3. **Biomes:** start with six simple biomes: forest, plains, mountains, desert, water, snow.
+4. **Events at locations:** a location can hold multiple events.
+5. **Party tokens:** players can see them. Tokens stay put during storms; if a party is carried
+   off, the GM moves it by hand.
+6. **Table editing:** not in the app for now. Tables are edited directly as files.

@@ -142,3 +142,10 @@ def test_cli_end_to_end(tmp_path, capsys):
     assert "1 anchored by bubbles" in out
     for name in ["p.png", "wl.png", "cl.png", "pl.png", "s.png"]:
         assert (tmp_path / name).exists()
+
+
+def test_old_rift_name_becomes_void_rift(world):
+    data = world_to_dict(world)
+    data["biomes"]["biomes"][data["biomes"]["rift"]]["name"] = "Astral Rift"
+    loaded = world_from_dict(data)
+    assert loaded.biomes.biomes[loaded.biomes.rift].name == "Void Rift"
