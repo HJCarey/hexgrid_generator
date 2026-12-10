@@ -153,9 +153,10 @@ custom biome file (`--biomes`) are left alone.
    worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
    To do: login.
-5. **Features & random tables.** Features, known locations, bubbles, POI lists and content
-   carry-over are done. Next: the hex generator (Locations and Events), party tokens and story
-   threads. Requirements in [`random-events.md`](random-events.md).
+5. 🟡 **Features & random tables.** Done: features, known locations, bubbles, POI lists, content
+   carry-over, the hex generator (Locations and Events, events attached to locations, tables
+   read from a campaign folder or the built-in samples) and party tokens. Next: story threads
+   (multi-part entries with a "To place" list). Requirements in [`random-events.md`](random-events.md).
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
 

@@ -112,6 +112,44 @@ GM tools:
   Features players can see are tagged "👁 players can see"; on the GM map, features still hidden
   from players have a grey centre.
 
+### Hex generator (Generate tab)
+
+Select a hex, open **Generate** in the side panel (or press **🎲 Generate a location / an
+event** on a hex), and roll 1–10 options from the tables that fit the hex's biome. Biome, tier
+and tags can be changed before rolling. Each option card has **Use**, **🎲 Re-roll this one** and
+**✎ Edit** (change the text before using it). Nothing changes until you press Use: the option
+becomes a feature on the hex, hidden from players until you reveal it.
+
+- **Locations** are places in a hex (ruins, lairs, camps, villages).
+- **Events** are things that happen. Use one on its own (it goes in the hex), or pick a location
+  under **Where it happens** to attach it there. A location can hold several events; they travel
+  with it through storms. Players see an attached event once you reveal both the place and the
+  event. **＋ Write an event here** on a location adds your own.
+- Entries marked `unique` stop coming up while one is on the map. `lasts: permanent` entries
+  start with their own bubble.
+
+Tables are plain Markdown files, one entry per file, and are read fresh on every roll, so edits
+show up without a restart. With no options, hexgen rolls on its small generic sample set in
+[`src/hexgen/data/tables/`](src/hexgen/data/tables/), which also explains the file format.
+To use a campaign's own tables, point the server at its folder:
+
+```bash
+uv run hexgen serve world.json --content ../Valtarra     # or set HEXGEN_CONTENT=../Valtarra
+uv run hexgen tables --content ../Valtarra --biome forest # print the tables as d20/d100 tables
+```
+
+The folder needs a `hexgen.toml` saying where its tables live (`tables = "campaign/tables"`), so
+any campaign repo set up the same way works.
+
+![Hex generator](docs/images/web_gm_generate.png)
+
+### Party tokens
+
+In a hex's Details, **＋ New party token here** places a named, coloured flag; **Move here** moves
+a token to the selected hex. Use several for a split party. Players see the tokens on their map
+and under "Where you are". Storms leave tokens where they are; if a party is carried off, move it
+by hand.
+
 ### World builder tab
 
 Sliders for every generation setting (size, layers, rift, terrain, biome weights). Press
@@ -142,7 +180,7 @@ To stop the server, press Ctrl+C in its terminal.
 | `--raggedness` | 0 gives round blobs; 1 gives ragged, fingery borders. |
 | `--affinity` | 0 ignores which biomes "belong" together; higher follows the affinity table more strictly. |
 | `--speckle` | Chance of small out-of-place patches inside regions. |
-| `--weight BIOME=W` | Make a biome more or less common, e.g. `--weight ocean=0`. |
+| `--weight BIOME=W` | Make a biome more or less common, e.g. `--weight water=0`. |
 | `--layers R1,R2` | Cluster radius of regions and continents (default `3,2`: 37-hex regions, 19-region continents). |
 | `--no-wrap` | Flat map that doesn't wrap east–west. |
 | `--rift-angle DEG` | Rift lean from straight north–south. Positive slants south-east, negative south-west (default 20). |
@@ -158,9 +196,11 @@ src/hexgen/
   hexmath.py    hex coordinates, neighbours, distances, pixel conversion
   layers.py     super-hex clusters: play layer -> world layer
   biomes.py     biome definitions, loaded from data/biomes.toml
+  data/tables/  generic sample tables for the hex generator (also templates)
   params.py     generator settings
   generate.py   region-growing biome generation and the rift
-  model.py      World, HexCell, Feature, Bubble, history
+  model.py      World, HexCell, Feature (+ attached events), Bubble, Party, history
+  tables.py     hex generator tables: reading entry files, rolling options, d20/d100 layout
   storm.py      portal storms
   serialize.py  save/load JSON
   render.py     PNG previews

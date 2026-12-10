@@ -910,6 +910,7 @@ export class HexMap {
     }
 
     if (this.markers.length && this.showMarkers !== false) this._drawMarkers(level);
+    if (this.data.parties?.length) this._drawParties(level);
 
     // Hover and selection.
     if (level > 0) {
@@ -997,6 +998,49 @@ export class HexMap {
       ctx.strokeText(label, m.xy[0], ty);
       ctx.fillText(label, m.xy[0], ty);
     }
+  }
+
+  /** Party tokens: a pennant on a pole, in the party's colour, on every layer. */
+  _drawParties(level) {
+    const ctx = this.ctx, s = this.cam.s;
+    const size = (level === 0 ? Math.max(11, Math.min(30, s * 0.6)) : 12) / s;
+    const perHex = new Map();
+    ctx.font = `700 ${11 / s}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const party of this.data.parties) {
+      const key = party.hex.join(',');
+      const n = perHex.get(key) ?? 0;
+      perHex.set(key, n + 1);
+      const [hx, hy] = hexToPixel(...party.hex);
+      const x = hx + 0.25 + n * size * 0.7, y = hy + 0.35;  // beside the POI marker, not on it
+      const flag = new Path2D();
+      flag.moveTo(x, y - size); flag.lineTo(x + size * 0.75, y - size * 0.78); flag.lineTo(x, y - size * 0.55);
+      flag.closePath();
+      ctx.lineWidth = 2.5 / s;
+      ctx.strokeStyle = 'rgba(10,10,14,0.95)';
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - size); ctx.stroke();
+      ctx.fillStyle = party.color;
+      ctx.fill(flag);
+      ctx.lineWidth = 1.2 / s;
+      ctx.stroke(flag);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(x, y, 1.8 / s, 0, Math.PI * 2); ctx.fill();
+      if (level === 0 && s >= 10 || level > 0 && s >= 1.2) {
+        const tx = x + size * 0.85, ty = y - size * 0.78;
+        ctx.lineWidth = 3 / s;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(party.name, tx, ty);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(party.name, tx, ty);
+      }
+    }
+  }
+
+  /** Replace the party tokens (from a server update). */
+  setParties(parties) {
+    this.data.parties = parties;
+    this.render();
   }
 
   _brushHexes(q, r) {

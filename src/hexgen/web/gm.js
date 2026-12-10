@@ -21,7 +21,10 @@ let pane = 'details';  // which side-panel tab is showing
 const tool = { kind: 'inspect', reveal: 0, biome: null, bubble: null, erase: false };
 
 const map = new HexMap(document.getElementById('map'), {
-  onHexClick: (q, r) => { setPane('details'); showHex(q, r); },
+  onHexClick: (q, r) => {
+    if (pane === 'generate') { selection = { type: 'hex', q, r }; showGenerate(); return; }
+    setPane('details'); showHex(q, r);
+  },
   onCellClick: (level, q, r) => { setPane('details'); showCell(level, q, r); },
   onPaintPreview: (hexes) => {
     if (tool.kind === 'reveal') map.previewReveal(hexes, tool.reveal);
@@ -165,6 +168,7 @@ function setPane(name, refresh = false) {
   if (!changed && !refresh) return;
   if (name === 'pois') showPois();
   else if (name === 'bubbles') showBubbles();
+  else if (name === 'generate') showGenerate();
   else refreshDetails();
 }
 
@@ -195,6 +199,7 @@ async function loadWorld() {
 function refreshPane() {
   if (pane === 'pois') showPois();
   else if (pane === 'bubbles') showBubbles();
+  else if (pane === 'generate') showGenerate();
   else refreshDetails();
 }
 
@@ -224,6 +229,7 @@ function showIntro() {
     el('p', { class: 'sub' }, 'Gold ring = survives storms. Dark centre = players haven\'t seen it yet (players see places '
       + 'whose location they know as hollow rings). '
       + 'Solid gold border = bubble area with frozen terrain; dashed = terrain still shuffles.'),
+    partiesSection(null),
     displacedSection(null),
   );
 }
@@ -324,7 +330,10 @@ async function showHex(q, r) {
 
     el('h3', {}, `Features (${h.features.length})`),
     h.features.length ? h.features.map((f) => featureCard(f, h.bubble_areas.length > 0)) : el('p', { class: 'empty' }, 'Nothing here yet.'),
+    el('div', { class: 'row' }, el('button', { onclick: () => openGenerator(q, r, 'location') }, '🎲 Generate a location'),
+      el('button', { onclick: () => openGenerator(q, r, 'event') }, '🎲 Generate an event')),
     newFeatureForm(q, r),
+    partiesSection([q, r]),
     displacedSection([q, r]),
   );
 }
@@ -343,6 +352,7 @@ function featureCard(f, inArea) {
       : f.known ? 'Players see a marker and its name on their map, but no details.' : 'Players know nothing about it.'),
     f.public_text && el('p', { class: 'notes' }, f.public_text),
     f.private_text && el('p', { class: 'notes private' }, f.private_text),
+    f.source && el('p', { class: 'help' }, `Rolled from table entry: ${f.source}`),
     el('div', { class: 'row' },
       el('button', { onclick: () => api('PATCH', `/api/gm/features/${f.id}`, { revealed: !f.revealed }) },
         f.revealed ? 'Hide details' : 'Reveal to players'),
@@ -353,11 +363,58 @@ function featureCard(f, inArea) {
         f.bubble ? 'Remove its bubble' : '🛡 Give it a bubble'),
       el('button', {
         class: 'danger',
-        onclick: () => confirm(`Delete "${f.name}"?`) && api('DELETE', `/api/gm/features/${f.id}`),
-      }, 'Delete')));
+        onclick: () => confirm(`Delete "${f.name}"${f.events.length ? ` and its ${f.events.length} event(s)` : ''}?`)
+          && api('DELETE', `/api/gm/features/${f.id}`),
+      }, 'Delete')),
+    el('h3', {}, `Events here (${f.events.length})`),
+    f.events.map(eventCard),
+    el('div', { class: 'row' }, el('button', {
+      onclick: () => { const [q, r] = selection?.type === 'hex' ? [selection.q, selection.r] : [0, 0]; openGenerator(q, r, 'event', f.id); },
+    }, '🎲 Generate an event here')),
+    newFeatureForm(null, null, f));
 }
 
-function newFeatureForm(q, r) {
+/** An event attached to a location. */
+function eventCard(e) {
+  return el('div', { class: 'card event' },
+    el('div', { class: 'kind' }, e.kind, el('span', { class: e.revealed ? 'pill on' : 'pill' }, e.revealed ? '👁 revealed' : 'hidden')),
+    el('div', { class: 'name' }, e.name),
+    e.public_text && el('p', { class: 'notes' }, e.public_text),
+    e.private_text && el('p', { class: 'notes private' }, e.private_text),
+    el('div', { class: 'row' },
+      el('button', { onclick: () => api('PATCH', `/api/gm/features/${e.id}`, { revealed: !e.revealed }),
+        title: 'Players see revealed events once the place itself is revealed and the hex scouted' },
+      e.revealed ? 'Hide from players' : 'Reveal to players'),
+      el('button', { class: 'danger', onclick: () => confirm(`Delete "${e.name}"?`) && api('DELETE', `/api/gm/features/${e.id}`) }, 'Delete')));
+}
+
+/** Party tokens: where they are, moving them to this hex, and making new ones. */
+function partiesSection(target) {
+  const parties = data.parties || [];
+  const here = (p) => target && p.hex[0] === target[0] && p.hex[1] === target[1];
+  const create = async () => {
+    const name = prompt('Name for the party token:', parties.length ? `Party ${parties.length + 1}` : 'The party');
+    if (!name) return;
+    const colors = ['#e8463c', '#3b82f6', '#22c55e', '#f59e0b', '#ec4899', '#14b8a6'];
+    await api('POST', '/api/gm/parties', { name, color: colors[parties.length % colors.length], q: target[0], r: target[1] });
+  };
+  return [
+    el('h3', {}, `Party tokens (${parties.length})`),
+    !target && el('p', { class: 'sub' }, 'Players see these. Select a hex to put a party there; storms leave them where they are.'),
+    parties.map((p) => {
+      const name = el('input', { type: 'text', value: p.name, onchange: () => api('PATCH', `/api/gm/parties/${p.id}`, { name: name.value }) });
+      const color = el('input', { type: 'color', value: p.color, onchange: () => api('PATCH', `/api/gm/parties/${p.id}`, { color: color.value }) });
+      return el('div', { class: 'partyrow' }, color, el('span', { class: 'grow' }, name),
+        target && (here(p) ? el('span', { class: 'pill on' }, 'here')
+          : el('button', { onclick: () => api('PATCH', `/api/gm/parties/${p.id}`, { q: target[0], r: target[1] }) }, 'Move here')),
+        el('button', { title: `Go to hex ${p.hex.join(',')}`, onclick: () => { goTo(...p.hex); setPane('details'); showHex(...p.hex); } }, '⌖'),
+        el('button', { class: 'danger', title: 'Delete token', onclick: () => confirm(`Delete party token "${p.name}"?`) && api('DELETE', `/api/gm/parties/${p.id}`) }, '✕'));
+    }),
+    target && el('div', { class: 'row' }, el('button', { onclick: create }, '＋ New party token here')),
+  ];
+}
+
+function newFeatureForm(q, r, location = null) {
   const kind = el('select', {}, FEATURE_KINDS.map((k) => el('option', { value: k }, k)));
   const name = el('input', { type: 'text', placeholder: 'Name', oninput: markDirty });
   const pub = el('textarea', { placeholder: 'Public description', oninput: markDirty });
@@ -367,18 +424,24 @@ function newFeatureForm(q, r) {
   // Settlements usually have a ward; default the box on for them.
   kind.addEventListener('change', () => { bubble.checked = kind.value === 'settlement'; });
   bubble.checked = kind.value === 'settlement';
+  if (location) kind.value = 'event';
   return el('details', { class: 'card' },
-    el('summary', {}, el('div', { class: 'name' }, '＋ Add feature')),
+    el('summary', {}, el('div', { class: 'name' }, location ? '＋ Write an event here' : '＋ Add feature')),
     el('label', {}, 'Kind'), kind,
     el('label', {}, 'Name'), name,
     el('label', {}, 'Public'), pub,
     el('label', {}, 'Private'), priv,
-    el('label', { class: 'check' }, bubble, ' 🛡 Own bubble: the feature survives storms (terrain still shuffles)'),
-    el('label', { class: 'check' }, known, ' 📍 Players know its location (marker + name on their map)'),
+    !location && el('label', { class: 'check' }, bubble, ' 🛡 Own bubble: the feature survives storms (terrain still shuffles)'),
+    !location && el('label', { class: 'check' }, known, ' 📍 Players know its location (marker + name on their map)'),
     el('div', { class: 'row' }, el('button', {
       onclick: async () => {
         if (!name.value.trim()) { toast('Give the feature a name'); return; }
         dirty = false;
+        if (location) {
+          await api('POST', `/api/gm/features/${location.id}/events`, {
+            kind: kind.value, name: name.value.trim(), public_text: pub.value, private_text: priv.value });
+          return;
+        }
         await api('POST', `/api/gm/hex/${q}/${r}/features`, {
           kind: kind.value, name: name.value.trim(), public_text: pub.value, private_text: priv.value,
           bubble: bubble.checked, known: known.checked,
@@ -398,6 +461,149 @@ function displacedSection(target) {
         onclick: () => api('POST', `/api/gm/displaced/${d.index}/place`, { q: target[0], r: target[1] }),
       }, 'Place in this hex')))),
   ];
+}
+
+// --- hex generator -----------------------------------------------------------------
+
+// Settings stick between hexes; the rolled options belong to one hex.
+const gen = { type: 'location', attach: '', biome: '', tier: '1', tags: '', count: 6, options: [], for: null, pool: null, info: null };
+let tablesInfo = null;
+
+function openGenerator(q, r, type, attach = '') {
+  selection = { type: 'hex', q, r };
+  gen.type = type;
+  gen.attach = attach;
+  setPane('generate', true);
+}
+
+async function showGenerate() {
+  if (pane !== 'generate') return;
+  if (selection?.type !== 'hex') {
+    fill(panel, el('h2', {}, 'Hex generator'),
+      el('p', { class: 'sub' }, 'Select a hex on the play layer, then roll locations or events for it.'));
+    return;
+  }
+  const { q, r } = selection;
+  map.select(q, r);
+  const [h, info] = await Promise.all([api('GET', `/api/gm/hex/${q}/${r}`), tablesInfo ?? api('GET', '/api/gm/tables')]);
+  tablesInfo = info;
+  if (pane !== 'generate' || selection?.q !== q || selection?.r !== r) return;
+  const key = `${q},${r}`;
+  if (gen.for !== key) { gen.options = []; gen.pool = null; gen.biome = ''; gen.for = key; }
+  if (gen.attach && !h.features.some((f) => f.id === gen.attach)) gen.attach = '';
+
+  const typeSeg = el('div', { class: 'seg' }, ['location', 'event'].map((t) => el('button', {
+    class: gen.type === t ? 'active' : '',
+    onclick: () => { gen.type = t; gen.options = []; gen.pool = null; showGenerate(); },
+  }, t === 'location' ? '📍 Location' : '⚡ Event')));
+
+  const attach = el('select', { onchange: (e) => { gen.attach = e.target.value; } },
+    el('option', { value: '' }, 'On its own, in the hex'),
+    h.features.map((f) => el('option', { value: f.id }, `At ${f.name}`)));
+  attach.value = gen.attach;
+
+  const biome = el('select', { onchange: (e) => { gen.biome = e.target.value; } },
+    el('option', { value: '' }, `This hex's (${h.biome_name})`),
+    data.biomes.map((b) => el('option', { value: b.id }, b.name)));
+  biome.value = gen.biome;
+  const tier = el('select', { onchange: (e) => { gen.tier = e.target.value; } },
+    el('option', { value: '' }, 'Any tier'), [1, 2, 3, 4].map((t) => el('option', { value: String(t) }, `Tier ${t}`)));
+  tier.value = gen.tier;
+  const tags = el('input', { type: 'text', value: gen.tags, placeholder: 'Tags, e.g. undead, ruin', list: 'gen-tags',
+    oninput: (e) => { gen.tags = e.target.value; } });
+  const tagList = el('datalist', { id: 'gen-tags' }, info.tags.map((t) => el('option', { value: t })));
+  const count = el('input', { type: 'range', min: 1, max: 10, value: gen.count });
+  const countVal = el('span', {}, String(gen.count));
+  count.addEventListener('input', () => { gen.count = Number(count.value); countVal.textContent = count.value; });
+
+  const list = el('div', {});
+  fill(panel,
+    el('h2', {}, 'Hex generator'),
+    el('div', { class: 'sub' }, `${h.biome_name} · hex ${q},${r} · `,
+      el('button', { class: 'link', onclick: () => { setPane('details'); showHex(q, r); } }, 'back to details')),
+    el('div', { class: 'row' }, typeSeg),
+    gen.type === 'event' && h.features.length > 0 && [el('label', {}, 'Where it happens'), attach],
+    el('label', {}, 'Biome'), biome,
+    el('label', {}, 'Tier'), tier,
+    el('label', {}, 'Only entries with all these tags'), tags, tagList,
+    el('label', {}, 'Options to roll ', countVal), count,
+    el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => roll() }, gen.options.length ? '🎲 Roll again' : '🎲 Roll')),
+    el('p', { class: 'help' }, `Tables: ${info.name} (${info.entries} entries)${info.builtin ? ' · start the server with --content to use your campaign\'s tables' : ''}`),
+    info.problems.map((p) => el('p', { class: 'warn' }, `⚠ ${p}`)),
+    list,
+  );
+  drawOptions(list);
+
+  async function roll(index = null) {
+    const body = {
+      q, r, type: gen.type, biome: gen.biome || null, tier: gen.tier ? Number(gen.tier) : null,
+      tags: gen.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      count: index == null ? gen.count : 1,
+      exclude: gen.options.map((o) => o.entry),
+    };
+    const res = await api('POST', '/api/gm/generate', body);
+    tablesInfo = null;  // tables are read fresh each roll; refresh the summary next time
+    gen.pool = res.pool;
+    if (index == null) gen.options = res.options;
+    else if (res.options.length) gen.options[index] = res.options[0];
+    drawOptions(list);
+  }
+
+  function drawOptions(container) {
+    if (gen.pool == null) { fill(container); return; }
+    const kind = gen.type === 'location' ? 'locations' : 'events';
+    fill(container,
+      el('h3', {}, `Options (${gen.options.length} of ${gen.pool} ${kind} that fit)`),
+      !gen.options.length && el('p', { class: 'empty' }, `No ${kind} fit. Try another biome, any tier, or fewer tags.`),
+      gen.options.map((o, i) => optionCard(o, i)));
+  }
+
+  function optionCard(o, i) {
+    let editing = false;
+    const card = el('div', { class: 'card option' });
+    const draw = () => {
+      const name = el('input', { type: 'text', value: o.name });
+      const pub = el('textarea', { value: o.public_text });
+      const priv = el('textarea', { value: o.private_text });
+      const save = () => { o.name = name.value; o.public_text = pub.value; o.private_text = priv.value; };
+      fill(card,
+        el('div', { class: 'kind' }, el('span', { class: 'dot', style: `background:${KIND_COLORS[o.kind] ?? KIND_COLORS.other}` }), o.kind,
+          o.used && el('span', { class: 'pill on' }, '✓ used')),
+        editing ? [el('label', {}, 'Name'), name] : el('div', { class: 'name' }, o.name),
+        el('div', { class: 'meta' },
+          el('span', { class: 'pill' }, o.weight),
+          o.tier && el('span', { class: 'pill' }, `tier ${o.tier}`),
+          o.unique && el('span', { class: 'pill' }, 'unique'),
+          o.lasts !== 'until-storm' && el('span', { class: 'pill' }, o.lasts),
+          o.status && !['draft', 'sample'].includes(o.status) && el('span', { class: 'pill' }, o.status),
+          o.tags.map((t) => el('span', { class: 'pill' }, t))),
+        editing ? [el('label', {}, 'Players see'), pub, el('label', {}, 'GM notes'), priv]
+          : [o.public_text && el('p', { class: 'notes' }, o.public_text),
+            o.private_text && el('p', { class: 'notes private' }, o.private_text)],
+        el('p', { class: 'help' }, `From ${o.path}`),
+        el('div', { class: 'row' },
+          el('button', { class: 'primary', disabled: o.used, onclick: async () => { if (editing) save(); await use(o); } },
+            gen.type === 'event' && gen.attach ? 'Use here' : 'Use'),
+          el('button', { onclick: () => roll(i) }, '🎲 Re-roll this one'),
+          el('button', { onclick: () => { if (editing) save(); editing = !editing; draw(); } }, editing ? 'Done editing' : '✎ Edit')));
+    };
+    draw();
+    return card;
+  }
+
+  async function use(o) {
+    const body = { kind: o.kind, name: o.name, public_text: o.public_text, private_text: o.private_text,
+      source: o.entry, bubble: o.lasts === 'permanent' };
+    if (gen.type === 'event' && gen.attach) {
+      await api('POST', `/api/gm/features/${gen.attach}/events`, body);
+      toast(`Added "${o.name}" to ${attach.selectedOptions[0].textContent.replace(/^At /, '')}. Hidden from players until you reveal it.`);
+    } else {
+      await api('POST', `/api/gm/hex/${q}/${r}/features`, body);
+      toast(`Added "${o.name}" to hex ${q},${r}. Hidden from players until you reveal it.`);
+    }
+    o.used = true;
+    drawOptions(list);
+  }
 }
 
 // --- points of interest ----------------------------------------------------------
@@ -440,7 +646,8 @@ function poiRow(p) {
     el('span', { class: 'dot', style: `background:${KIND_COLORS[p.kind] ?? KIND_COLORS.other}` }),
     el('span', { class: 'grow' },
       el('div', { class: 'name' }, p.protected ? `🛡 ${p.name}` : p.name),
-      el('div', { class: 'sub' }, `${p.kind} · ${p.biome} · ${p.q},${p.r}${p.areas.length ? ` · in ${p.areas.join(', ')}` : ''}`)),
+      el('div', { class: 'sub' }, `${p.kind} · ${p.biome} · ${p.q},${p.r}${p.events ? ` · ${p.events} event${p.events === 1 ? '' : 's'}` : ''}`
+        + `${p.areas.length ? ` · in ${p.areas.join(', ')}` : ''}`)),
     el('span', { class: p.revealed || p.known ? 'pill on' : 'pill' }, p.revealed ? '👁' : p.known ? '📍' : 'hidden'));
 }
 
@@ -530,6 +737,10 @@ function onUpdate(msg) {
     map.setBubbles(msg.bubbles);
     if (tool.kind === 'bubble') renderToolOptions();
     if (!dirty && pane === 'bubbles') showBubbles();
+  } else if (msg.type === 'parties') {
+    data.parties = msg.parties;
+    map.setParties(msg.parties);
+    if (!dirty && pane === 'details') refreshDetails();
   } else if (msg.type === 'layers_stale') {
     // Terrain was painted: refresh the region/continent summaries (batched).
     clearTimeout(layersTimer);

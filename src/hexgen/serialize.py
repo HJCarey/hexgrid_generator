@@ -14,6 +14,7 @@ from .model import (
     EpochRecord,
     Feature,
     HexCell,
+    Party,
     RegionInfo,
     Reveal,
     World,
@@ -47,20 +48,11 @@ def _migrate_biomes(biomes: dict[str, Any]) -> dict[str, Any]:
     return biomes
 
 def _feature_to_dict(f: Feature) -> dict[str, Any]:
-    return {
-        "id": f.id,
-        "kind": f.kind,
-        "name": f.name,
-        "public_text": f.public_text,
-        "private_text": f.private_text,
-        "revealed": f.revealed,
-        "bubble": f.bubble,
-        "known": f.known,
-    }
+    return f.to_dict()
 
 
 def _feature_from_dict(d: dict[str, Any]) -> Feature:
-    return Feature(**d)
+    return Feature.from_dict(d)
 
 
 def world_to_dict(world: World) -> dict[str, Any]:
@@ -104,6 +96,10 @@ def world_to_dict(world: World) -> dict[str, Any]:
         "history": [
             {"epoch": e.epoch, "seed": e.seed, "biomes": {h.key(): b for h, b in sorted(e.biomes.items())}}
             for e in world.history
+        ],
+        "parties": [
+            {"id": p.id, "name": p.name, "color": p.color, "hex": p.hex.key()}
+            for p in world.parties.values()
         ],
     }
 
@@ -194,6 +190,10 @@ def world_from_dict(data: dict[str, Any]) -> World:
             EpochRecord(e["epoch"], e["seed"], {Hex.parse(k): b for k, b in e["biomes"].items()})
             for e in data.get("history", [])
         ],
+        parties={
+            p["id"]: Party(name=p["name"], hex=Hex.parse(p["hex"]), color=p.get("color", "#e8463c"), id=p["id"])
+            for p in data.get("parties", [])
+        },
     )
 
 

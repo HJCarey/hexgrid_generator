@@ -50,8 +50,9 @@ def run_storm(world: World, seed: int | None = None) -> StormReport:
             for feature in old.features:
                 if feature.bubble:
                     continue
-                feature.revealed = False
-                feature.known = False  # it's somewhere else now; old directions are useless
+                for x in feature.walk():
+                    x.revealed = False
+                    x.known = False  # it's somewhere else now; old directions are useless
                 world.displaced.append(DisplacedFeature(feature, from_hex=h, epoch=world.epoch))
                 displaced += 1
         anchored += len(kept)

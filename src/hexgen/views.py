@@ -134,6 +134,7 @@ def world_payload(world: World, player: bool) -> dict[str, Any]:
         "reveal": reveal,
         "markers": markers,
         "bubbles": bubbles,
+        "parties": parties_payload(world),
         "layers": None,
         "displaced": None,
     }
@@ -156,6 +157,12 @@ def bubbles_payload(world: World, player: bool) -> list[dict[str, Any]]:
             out.append({"id": b.id, "name": b.name, "freeze_terrain": b.freeze_terrain,
                         "size": len(b.hexes), "hexes": [[h.q, h.r] for h in sorted(hexes)]})
     return out
+
+
+def parties_payload(world: World) -> list[dict[str, Any]]:
+    """Party tokens. Players see them too: they know where they are."""
+    return [{"id": p.id, "name": p.name, "color": p.color, "hex": [p.hex.q, p.hex.r]}
+            for p in world.parties.values()]
 
 
 def layers_payload(world: World) -> list[dict[str, Any]]:
@@ -186,6 +193,7 @@ def poi_list(world: World, player: bool) -> list[dict[str, Any]]:
                 item["known"] = f.known
                 item["bubble"] = f.bubble
                 item["areas"] = in_area
+                item["events"] = len(f.events)
             out.append(item)
     return out
 
@@ -249,9 +257,13 @@ def _feature_dict(f: Feature, player: bool, full: bool = True) -> dict[str, Any]
     d = {"id": f.id, "kind": f.kind, "name": f.name, "bubble": f.bubble}
     if not player:
         d |= {"public_text": f.public_text, "private_text": f.private_text,
-              "revealed": f.revealed, "known": f.known}
+              "revealed": f.revealed, "known": f.known, "source": f.source,
+              "events": [_feature_dict(e, False) for e in f.events]}
     elif full:
         d["public_text"] = f.public_text
+        # Events at a scouted place: only the ones the GM has revealed.
+        d["events"] = [{"id": e.id, "kind": e.kind, "name": e.name, "public_text": e.public_text}
+                       for e in f.events if e.revealed]
     else:
         d["location_only"] = True  # name and kind only, until they scout it
     return d
