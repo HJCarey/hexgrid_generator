@@ -2,7 +2,8 @@
 // region editing, points of interest, bubble areas, and storms.
 import { HexMap, KIND_COLORS } from './hexmap.js';
 import { initBuilder } from './builder.js';
-import { api, bindViewControls, connectUpdates, el, fill, renderLegend, toast } from './ui.js';
+import { initCharacters } from './characters.js';
+import { accountMenu, api, bindViewControls, connectUpdates, el, fill, renderLegend, toast } from './ui.js';
 
 const panel = document.getElementById('panel');
 const status = document.getElementById('status');
@@ -148,7 +149,8 @@ for (const btn of document.querySelectorAll('#tabs button')) {
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b === btn));
     document.getElementById('map-view').hidden = tab !== 'map';
     document.getElementById('builder-view').hidden = tab !== 'builder';
-    document.body.classList.toggle('tab-builder', tab === 'builder');
+    document.getElementById('characters-view').hidden = tab !== 'characters';
+    document.body.classList.toggle('tab-builder', tab !== 'map');
     if (tab === 'builder' && !builder) {
       builder = initBuilder({
         onPublished: () => document.querySelector('#tabs button[data-tab="map"]').click(),
@@ -721,6 +723,8 @@ let layersTimer = 0;
 let poiTimer = 0;
 
 function onUpdate(msg) {
+  if (['sheet', 'sheets_changed', 'players_changed'].includes(msg.type)) { characters.onMessage(msg); return; }
+  if (msg.type === 'reload') characters.onMessage(msg);
   if (!data) return;
   if (msg.type === 'cells') {
     map.applyCells(msg.cells);
@@ -757,6 +761,10 @@ function onUpdate(msg) {
     loadWorld();
   }
 }
+
+const characters = initCharacters();
+characters.start();
+accountMenu(document.getElementById('account'));
 
 connectUpdates('/ws/gm', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

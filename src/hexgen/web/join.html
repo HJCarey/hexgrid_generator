@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Hexgrid · Join</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="authpage">
+  <form class="authbox" id="join">
+    <h1>Hexgrid</h1>
+    <p id="welcome">Checking your invite…</p>
+    <div id="fields" hidden>
+      <label for="passphrase">Choose a passphrase</label>
+      <input type="password" id="passphrase" autocomplete="new-password" minlength="8" required>
+      <label for="passphrase2">Type it again</label>
+      <input type="password" id="passphrase2" autocomplete="new-password" minlength="8" required>
+      <p class="sub">At least 8 characters. A short phrase like "purple goblin teapot" is easy to remember.</p>
+      <p class="error" id="error" hidden></p>
+      <button class="primary" type="submit">Join the game</button>
+    </div>
+  </form>
+  <script type="module" src="/static/auth.js"></script>
+</body>
+</html>

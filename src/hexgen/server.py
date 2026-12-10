@@ -1,9 +1,8 @@
 """The web server: a JSON API plus the GM and player pages.
 
 Routes under /api/gm/ are for the GM; routes under /api/play/ are for players
-and only ever return player-filtered data (see views.py). There is no login
-yet: anyone who can reach the server can open /gm. Add auth before exposing
-this beyond your own network.
+and only ever return player-filtered data (see views.py). Both need a login:
+see campaign.py (login check, Players list, character sheets) and auth.py.
 
 Live updates go over two WebSockets, /ws/gm and /ws/play. Small edits (reveals,
 notes, features) send just the changed hexes, filtered separately for each
@@ -30,6 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .campaign import Campaign, default_campaign_dir, install
 from .generate import create_world, new_seed
 from .hexmath import Hex
 from .model import Feature, Party, RegionInfo, Reveal, World
@@ -252,16 +252,25 @@ def world_payload_displaced(world: World) -> list[dict[str, Any]]:
     ]
 
 
-def create_app(world_path: str | Path, content: str | Path | None = None) -> FastAPI:
+def create_app(world_path: str | Path, content: str | Path | None = None,
+               campaign_dir: str | Path | None = None, public_url: str | None = None,
+               dev: bool = False) -> FastAPI:
     store = WorldStore(Path(world_path), Path(content) if content else None)
+    campaign = Campaign(Path(campaign_dir) if campaign_dir else default_campaign_dir(world_path),
+                        public_url)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
         store.flush()  # don't lose edits made in the last second before shutdown
+        campaign.flush()
 
-    app = FastAPI(title="Hexgrid Generator", lifespan=lifespan)
+    # The interactive API docs are only switched on for development.
+    docs = {} if dev else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="Hexgrid Generator", lifespan=lifespan, **docs)
     app.state.store = store
+    app.state.campaign = campaign
+    install(app, campaign, STATIC_DIR)
 
     def cell_hex(q: int, r: int) -> Hex:
         h = Hex(q, r)
@@ -280,7 +289,7 @@ def create_app(world_path: str | Path, content: str | Path | None = None) -> Fas
 
     @app.get("/")
     def index() -> RedirectResponse:
-        return RedirectResponse("/play")
+        return RedirectResponse("/play")  # the login check sends the GM to /gm
 
     @app.get("/gm")
     def gm_page() -> FileResponse:
@@ -668,8 +677,16 @@ def create_app(world_path: str | Path, content: str | Path | None = None) -> Fas
     # --- live updates -------------------------------------------------------
 
     async def listen(ws: WebSocket, audience: str) -> None:
+        acct = campaign.ws_account(ws, audience)
+        if acct is None:
+            await ws.close(code=4401)  # not logged in (or not the GM)
+            return
         await ws.accept()
         store.clients[audience].add(ws)
+        campaign.sockets[ws] = (acct.id, audience)
+        player = acct.role == "player"
+        if player:
+            await campaign.push_players()  # the GM's Players list shows who's online
         try:
             while True:
                 await ws.receive_text()  # we don't expect messages; this waits for disconnect
@@ -677,6 +694,9 @@ def create_app(world_path: str | Path, content: str | Path | None = None) -> Fas
             pass
         finally:
             store.clients[audience].discard(ws)
+            campaign.sockets.pop(ws, None)
+            if player:
+                await campaign.push_players()
 
     @app.websocket("/ws/gm")
     async def gm_updates(ws: WebSocket) -> None:
@@ -690,9 +710,12 @@ def create_app(world_path: str | Path, content: str | Path | None = None) -> Fas
 
 
 def serve(world_path: str | Path, host: str = "127.0.0.1", port: int = 8000,
-          content: str | Path | None = None) -> None:
+          content: str | Path | None = None, campaign_dir: str | Path | None = None,
+          public_url: str | None = None, dev: bool = False) -> None:
     import uvicorn
 
     # A short graceful-shutdown window: open browser tabs keep live connections,
     # and without this Ctrl+C can wait on them indefinitely.
-    uvicorn.run(create_app(world_path, content), host=host, port=port, timeout_graceful_shutdown=2)
+    # proxy_headers: trust X-Forwarded-* only from this machine (Caddy or cloudflared).
+    app = create_app(world_path, content, campaign_dir=campaign_dir, public_url=public_url, dev=dev)
+    uvicorn.run(app, host=host, proxy_headers=True, forwarded_allow_ips="127.0.0.1", port=port, timeout_graceful_shutdown=2)

@@ -30,8 +30,30 @@ export async function api(method, path, body) {
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+  if (res.status === 401) {
+    location.href = '/login';  // logged out (or the GM ended this session)
+    throw new Error('Please log in');
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    let detail = text;
+    try { detail = JSON.parse(text).detail ?? text; } catch { /* not JSON */ }
+    throw new Error(`${res.status}: ${detail}`);
+  }
   return res.json();
+}
+
+/** "Sam · Log out" in the page header. Returns who is logged in. */
+export async function accountMenu(container) {
+  const me = await api('GET', '/api/auth/me');
+  container.replaceChildren(
+    el('span', { class: 'who', title: me.role === 'gm' ? 'Logged in as the GM' : 'Logged in' }, me.name),
+    ' · ',
+    el('button', {
+      class: 'link',
+      onclick: async () => { await api('POST', '/api/auth/logout'); location.href = '/login'; },
+    }, 'Log out'));
+  return me;
 }
 
 /**
@@ -53,6 +75,8 @@ export function connectUpdates(path, onMessage, onStatus) {
     ws.onmessage = (e) => onMessage(JSON.parse(e.data));
     ws.onclose = () => {
       onStatus?.(false);
+      // Dropped or refused: if we've been logged out, go to the login page.
+      fetch('/api/auth/me').then((r) => { if (r.status === 401) location.href = '/login'; }).catch(() => {});
       setTimeout(open, delay);
       delay = Math.min(delay * 2, 10000);
     };

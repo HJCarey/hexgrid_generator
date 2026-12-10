@@ -8,6 +8,8 @@ from hexgen.model import Feature, Reveal
 from hexgen.serialize import load_world, save_world
 from hexgen.server import create_app
 
+from conftest import login_gm
+
 
 @pytest.fixture
 def setup(tmp_path):
@@ -22,7 +24,7 @@ def setup(tmp_path):
     world.add_feature(hidden, Feature(kind="lair", name="Hidden Lair"))
     path = tmp_path / "world.json"
     save_world(world, path)
-    return TestClient(create_app(path)), path, seen, hidden
+    return login_gm(TestClient(create_app(path))), path, seen, hidden
 
 
 def test_pages_served(setup):

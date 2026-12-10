@@ -12,8 +12,10 @@
     <nav class="tabs" id="tabs">
       <button data-tab="map" class="active">Map</button>
       <button data-tab="builder">World builder</button>
+      <button data-tab="characters">Characters</button>
     </nav>
     <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span> · <a href="/play" target="_blank">Player view ↗</a></span>
+    <span class="meta" id="account"></span>
     <a href="/play" target="_blank" class="map-only narrow-only" title="Open the player view">👁</a>
     <div class="group map-only">
       <span class="label">Layer</span>
@@ -74,6 +76,11 @@
       <div class="legend" id="builder-legend"></div>
     </div>
     <aside class="panel" id="builder-panel"></aside>
+  </main>
+
+  <main id="characters-view" class="characters" hidden>
+    <aside class="panel charlist" id="char-list"></aside>
+    <section class="sheetwrap" id="char-sheet"></section>
   </main>
 
   <script type="module" src="/static/gm.js"></script>

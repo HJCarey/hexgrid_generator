@@ -152,13 +152,14 @@ custom biome file (`--biomes`) are left alone.
    the table with an automatic backup), biome painting and bubble areas. To do: multiple saved
    worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
-   To do: login.
+   Login done (GM-issued invite links, see [`character-sheets.md`](character-sheets.md)).
 5. 🟡 **Features & random tables.** Done: features, known locations, bubbles, POI lists, content
    carry-over, the hex generator (Locations and Events, events attached to locations, tables
    read from a campaign folder or the built-in samples) and party tokens. Next: story threads
    (multi-part entries with a "To place" list). Requirements in [`random-events.md`](random-events.md).
 6. **LLM event generation.**
-7. **Hosting** — expose the home server to players.
+7. **Hosting** — expose the home server to players. Guide in the README ("Playing online").
+8. ✅ **Logins and character sheets** — [`character-sheets.md`](character-sheets.md).
 
 ## Out of scope (for now)
 

@@ -207,19 +207,67 @@ def cmd_info(args: argparse.Namespace) -> None:
               f"(epoch {d.epoch})")
 
 
+def _campaign_dir(args: argparse.Namespace) -> Path:
+    from .campaign import default_campaign_dir
+
+    return args.campaign or default_campaign_dir(args.world)
+
+
+def _ask_gm_login(accounts, folder: Path) -> None:
+    """Ask in the terminal for the GM's name and passphrase."""
+    import getpass
+
+    from .auth import MIN_PASSPHRASE, AuthError
+
+    current = accounts.gm()
+    name = input(f"GM login name [{current.name if current else 'GM'}]: ").strip() or (
+        current.name if current else "GM")
+    while True:
+        pw = getpass.getpass(f"GM passphrase (at least {MIN_PASSPHRASE} characters): ")
+        if pw != getpass.getpass("Type it again: "):
+            print("Those didn't match. Try again.")
+            continue
+        try:
+            accounts.set_gm(name, pw)
+        except AuthError as exc:
+            print(exc)
+            continue
+        break
+    print(f"Saved. Log in as {name!r} at /login. (Stored in {folder / 'accounts.json'}; keep that file private.)")
+
+
+def cmd_gm_password(args: argparse.Namespace) -> None:
+    from .auth import AccountStore
+
+    folder = _campaign_dir(args)
+    _ask_gm_login(AccountStore(folder / "accounts.json"), folder)
+
+
 def cmd_serve(args: argparse.Namespace) -> None:
+    from .auth import AccountStore
     from .server import serve
 
+    folder = _campaign_dir(args)
+    accounts = AccountStore(folder / "accounts.json")
+    if accounts.gm() is None:
+        if not sys.stdin.isatty():
+            sys.exit(f"No GM login yet. Run: hexgen gm-password {args.world}")
+        print("First run: set up the GM login. Players get invite links from the GM view later.")
+        _ask_gm_login(accounts, folder)
+
     shown = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
-    print(f"GM view:     http://{shown}:{args.port}/gm")
-    print(f"Player view: http://{shown}:{args.port}/play")
+    base = args.public_url.rstrip("/") if args.public_url else f"http://{shown}:{args.port}"
+    print(f"GM view:     {base}/gm")
+    print(f"Player view: {base}/play  (players log in with their invite links)")
+    print(f"Campaign:    {folder}  (logins and character sheets)")
     if args.host == "0.0.0.0":
         print("Listening on all network interfaces: other devices can use this computer's IP address.")
     pack = load_pack(args.content)
     print(f"Tables:      {pack.name} ({len(pack.entries)} entries from {pack.root})")
     for problem in pack.problems:
         print(f"  warning: {problem}")
-    serve(args.world, host=args.host, port=args.port, content=args.content)
+    serve(args.world, host=args.host, port=args.port, content=args.content,
+          campaign_dir=folder, public_url=args.public_url, dev=args.dev)
 
 
 def cmd_tables(args: argparse.Namespace) -> None:
@@ -348,7 +396,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--content", type=Path, default=_content_default(),
                    help="campaign folder with a hexgen.toml (or a tables folder) for the hex generator; "
                         "default: $HEXGEN_CONTENT, else the built-in sample tables")
+    p.add_argument("--campaign", type=Path,
+                   help="folder for logins and character sheets (default: campaign/ next to the world file)")
+    p.add_argument("--public-url", metavar="URL",
+                   help="the https:// address players use when playing online, e.g. https://valtarra.duckdns.org")
+    p.add_argument("--dev", action="store_true", help="turn on the interactive API docs at /docs")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("gm-password", help="set or change the GM's login name and passphrase")
+    p.add_argument("world", type=Path, help="the world file (its campaign folder is used)")
+    p.add_argument("--campaign", type=Path, help="campaign folder, if not next to the world file")
+    p.set_defaults(func=cmd_gm_password)
 
     p = sub.add_parser("tables", help="print the hex generator's tables as d20/d100 tables")
     p.add_argument("--content", type=Path, default=_content_default(),
