@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexgrid · GM</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Hexgrid · GM</h1>
+    <nav class="tabs" id="tabs">
+      <button data-tab="map" class="active">Map</button>
+      <button data-tab="builder">World builder</button>
+    </nav>
+    <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span> · <a href="/play" target="_blank">Player view ↗</a></span>
+    <a href="/play" target="_blank" class="map-only narrow-only" title="Open the player view">👁</a>
+    <div class="group map-only">
+      <span class="label">Layer</span>
+      <select id="layer">
+        <option value="auto">Auto</option>
+      </select>
+    </div>
+    <div class="group map-only">
+      <span class="label">Tool</span>
+      <div class="seg" id="tools">
+        <button data-tool="inspect" class="active" title="Click a hex to inspect it; drag to pan">Inspect</button>
+        <button data-tool="0" title="Paint: hide from players">Hide</button>
+        <button data-tool="1" title="Paint: players see the biome only">Biome</button>
+        <button data-tool="2" title="Paint: fully scouted">Scouted</button>
+        <button data-tool="terrain" title="Paint terrain (set biomes by hand)">⛰ Terrain</button>
+        <button data-tool="bubble" title="Paint bubble areas (protected territory)">🛡 Bubble</button>
+      </div>
+      <label class="group" title="Brush radius in hexes"><span class="label">Brush</span>
+        <input type="range" id="brush" min="0" max="6" value="0"><span id="brush-val">0</span></label>
+    </div>
+    <label class="group map-only"><input type="checkbox" id="fog" title="Darken what players can't see"> <span>Fog</span></label>
+    <label class="group map-only"><input type="checkbox" id="clusters" checked title="Show region and continent borders"> <span>Borders</span></label>
+    <button id="storm" class="danger map-only" title="Reshuffle every unprotected hex">⚡ Storm</button>
+  </header>
+
+  <main id="map-view">
+    <div class="mapwrap">
+      <canvas id="map" class="mapcanvas"></canvas>
+      <div class="zoom">
+        <button class="zoom-in" title="Zoom in (+)">+</button>
+        <button class="zoom-out" title="Zoom out (-)">−</button>
+        <button class="zoom-fit" title="Fit map (F)">⤢</button>
+      </div>
+      <div class="toolopts" id="toolopts" hidden></div>
+      <div class="status" id="status">Scroll to zoom · drag to pan</div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <aside class="panel">
+      <nav class="subtabs" id="paneltabs">
+        <button data-pane="details" class="active">Details</button>
+        <button data-pane="pois">Points of interest</button>
+        <button data-pane="bubbles">Bubbles</button>
+      </nav>
+      <div id="panel"></div>
+    </aside>
+  </main>
+
+  <main id="builder-view" hidden>
+    <div class="mapwrap">
+      <canvas id="builder-map" class="mapcanvas"></canvas>
+      <div class="zoom">
+        <button class="zoom-in" title="Zoom in (+)">+</button>
+        <button class="zoom-out" title="Zoom out (-)">−</button>
+        <button class="zoom-fit" title="Fit map (F)">⤢</button>
+      </div>
+      <div class="status" id="builder-status">Adjust the settings, then press Preview.</div>
+      <div class="legend" id="builder-legend"></div>
+    </div>
+    <aside class="panel" id="builder-panel"></aside>
+  </main>
+
+  <script type="module" src="/static/gm.js"></script>
+</body>
+</html>
