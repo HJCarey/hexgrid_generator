@@ -32,10 +32,11 @@ from pydantic import BaseModel, Field
 
 from .generate import create_world, new_seed
 from .hexmath import Hex
-from .model import Feature, RegionInfo, Reveal, World
+from .model import Feature, Party, RegionInfo, Reveal, World
 from .params import GenParams, RiftParams
 from .serialize import load_world, world_to_dict
 from .storm import run_storm
+from .tables import TYPES, load_pack, roll_options
 from .transfer import CarryOptions, export_content, import_content
 from .views import (
     bubbles_payload,
@@ -43,6 +44,7 @@ from .views import (
     hex_payload,
     layer_cell_payload,
     layers_payload,
+    parties_payload,
     poi_list,
     world_payload,
 )
@@ -55,8 +57,9 @@ class WorldStore:
     """Holds the live world in memory, saves it shortly after changes, and
     pushes updates to connected browsers."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, content: Path | None = None):
         self.path = path
+        self.content = content  # campaign folder for the hex generator's tables (None = samples)
         self.world: World = load_world(path)
         self.draft: World | None = None  # world builder preview, not visible to players
         self.draft_recipe: dict[str, Any] | None = None  # how to rebuild the draft at publish time
@@ -120,6 +123,10 @@ class WorldStore:
             await self.send(audience, {"type": "bubbles",
                                        "bubbles": bubbles_payload(self.world, audience == "play")})
 
+    async def push_parties(self) -> None:
+        for audience in self.clients:
+            await self.send(audience, {"type": "parties", "parties": parties_payload(self.world)})
+
     async def push_reload(self) -> None:
         for audience in self.clients:
             await self.send(audience, {"type": "reload", "epoch": self.world.epoch})
@@ -151,6 +158,7 @@ class NewFeatureBody(BaseModel):
     revealed: bool = False
     bubble: bool = False
     known: bool = False
+    source: str = ""  # the table entry it was rolled from
 
 
 class FeatureUpdateBody(BaseModel):
@@ -161,6 +169,31 @@ class FeatureUpdateBody(BaseModel):
     revealed: bool | None = None
     bubble: bool | None = None
     known: bool | None = None
+
+
+class GenerateBody(BaseModel):
+    q: int
+    r: int
+    type: str = "location"
+    biome: str | None = None  # default: the hex's own
+    tier: int | None = 1  # None = any tier
+    tags: list[str] = Field(default_factory=list)
+    count: int = Field(default=6, ge=1, le=10)
+    exclude: list[str] = Field(default_factory=list)  # entries already on screen
+
+
+class PartyBody(BaseModel):
+    name: str = "The party"
+    color: str = Field(default="#e8463c", pattern=r"^#[0-9a-fA-F]{6}$")
+    q: int
+    r: int
+
+
+class PartyUpdateBody(BaseModel):
+    name: str | None = None
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    q: int | None = None
+    r: int | None = None
 
 
 class PlaceBody(BaseModel):
@@ -219,8 +252,8 @@ def world_payload_displaced(world: World) -> list[dict[str, Any]]:
     ]
 
 
-def create_app(world_path: str | Path) -> FastAPI:
-    store = WorldStore(Path(world_path))
+def create_app(world_path: str | Path, content: str | Path | None = None) -> FastAPI:
+    store = WorldStore(Path(world_path), Path(content) if content else None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -236,12 +269,12 @@ def create_app(world_path: str | Path) -> FastAPI:
             raise HTTPException(404, "hex is not on the map")
         return h
 
-    def find_feature(fid: str) -> tuple[Hex, Feature]:
-        for h, cell in store.world.cells.items():
-            for f in cell.features:
-                if f.id == fid:
-                    return h, f
-        raise HTTPException(404, "feature not found")
+    def find_feature(fid: str) -> tuple[Hex, Feature, Feature | None]:
+        """(hex, feature, the location it's attached to if it's an event)."""
+        found = store.world.find_feature(fid)
+        if found is None:
+            raise HTTPException(404, "feature not found")
+        return found
 
     # --- pages ----------------------------------------------------------
 
@@ -330,7 +363,7 @@ def create_app(world_path: str | Path) -> FastAPI:
     @app.patch("/api/gm/features/{fid}")
     async def gm_update_feature(fid: str, body: FeatureUpdateBody) -> dict[str, Any]:
         async with store.lock:
-            h, f = find_feature(fid)
+            h, f, _ = find_feature(fid)
             for key, value in body.model_dump(exclude_none=True).items():
                 setattr(f, key, value)
             store.schedule_save()
@@ -340,11 +373,86 @@ def create_app(world_path: str | Path) -> FastAPI:
     @app.delete("/api/gm/features/{fid}")
     async def gm_delete_feature(fid: str) -> dict[str, Any]:
         async with store.lock:
-            h, f = find_feature(fid)
-            store.world.cells[h].features.remove(f)
+            h, f, parent = find_feature(fid)
+            (parent.events if parent else store.world.cells[h].features).remove(f)
             store.schedule_save()
         await store.push_cells([h])
         return hex_payload(store.world, h, player=False)
+
+    @app.post("/api/gm/features/{fid}/events")
+    async def gm_attach_event(fid: str, body: NewFeatureBody) -> dict[str, Any]:
+        """Attach an event to a location: it happens there, and goes wherever the location goes."""
+        async with store.lock:
+            h, location, parent = find_feature(fid)
+            if parent is not None:
+                raise HTTPException(400, "events can only be attached to a location, not to another event")
+            location.events.append(Feature(**body.model_dump()))
+            store.schedule_save()
+        await store.push_cells([h])
+        return hex_payload(store.world, h, player=False)
+
+    # --- hex generator ------------------------------------------------------
+
+    @app.get("/api/gm/tables")
+    def gm_tables() -> dict[str, Any]:
+        """What the hex generator can roll on (read fresh from the files)."""
+        return load_pack(store.content).summary()
+
+    @app.post("/api/gm/generate")
+    def gm_generate(body: GenerateBody) -> dict[str, Any]:
+        """Roll some options for a hex. Nothing changes until the GM uses one."""
+        if body.type not in TYPES:
+            raise HTTPException(400, f"type must be one of {', '.join(TYPES)}")
+        h = cell_hex(body.q, body.r)
+        biome = body.biome or store.world.cells[h].biome
+        pack = load_pack(store.content)
+        options, pool = roll_options(pack, body.type, biome, body.count, body.tier, body.tags,
+                                     used=store.world.used_sources(), exclude=body.exclude)
+        return {"biome": biome, "pool": pool, "options": options, "pack": pack.name,
+                "problems": pack.problems}
+
+    # --- party tokens -------------------------------------------------------
+
+    def find_party(pid: str) -> Party:
+        party = store.world.parties.get(pid)
+        if party is None:
+            raise HTTPException(404, "no such party")
+        return party
+
+    @app.get("/api/gm/parties")
+    def gm_parties() -> list[dict[str, Any]]:
+        return parties_payload(store.world)
+
+    @app.post("/api/gm/parties")
+    async def gm_new_party(body: PartyBody) -> dict[str, Any]:
+        async with store.lock:
+            party = Party(body.name, cell_hex(body.q, body.r), body.color)
+            store.world.parties[party.id] = party
+            store.schedule_save()
+        await store.push_parties()
+        return {"id": party.id}
+
+    @app.patch("/api/gm/parties/{pid}")
+    async def gm_update_party(pid: str, body: PartyUpdateBody) -> dict[str, Any]:
+        async with store.lock:
+            party = find_party(pid)
+            if body.name is not None:
+                party.name = body.name
+            if body.color is not None:
+                party.color = body.color
+            if body.q is not None and body.r is not None:
+                party.hex = cell_hex(body.q, body.r)
+            store.schedule_save()
+        await store.push_parties()
+        return {"id": party.id}
+
+    @app.delete("/api/gm/parties/{pid}")
+    async def gm_delete_party(pid: str) -> dict[str, Any]:
+        async with store.lock:
+            store.world.parties.pop(find_party(pid).id)
+            store.schedule_save()
+        await store.push_parties()
+        return {"deleted": pid}
 
     @app.get("/api/gm/pois")
     def gm_pois() -> list[dict[str, Any]]:
@@ -581,9 +689,10 @@ def create_app(world_path: str | Path) -> FastAPI:
     return app
 
 
-def serve(world_path: str | Path, host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(world_path: str | Path, host: str = "127.0.0.1", port: int = 8000,
+          content: str | Path | None = None) -> None:
     import uvicorn
 
     # A short graceful-shutdown window: open browser tabs keep live connections,
     # and without this Ctrl+C can wait on them indefinitely.
-    uvicorn.run(create_app(world_path), host=host, port=port, timeout_graceful_shutdown=2)
+    uvicorn.run(create_app(world_path, content), host=host, port=port, timeout_graceful_shutdown=2)

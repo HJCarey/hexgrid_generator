@@ -149,3 +149,39 @@ def test_old_rift_name_becomes_void_rift(world):
     data["biomes"]["biomes"][data["biomes"]["rift"]]["name"] = "Astral Rift"
     loaded = world_from_dict(data)
     assert loaded.biomes.biomes[loaded.biomes.rift].name == "Void Rift"
+
+
+LEGACY_SET = {
+    "rift": "rift",
+    "biomes": {b: {"name": b.title(), "color": "#123456", "weight": 0 if b == "rift" else 1}
+               for b in ["grassland", "forest", "hills", "mountains", "desert", "tundra", "taiga",
+                         "jungle", "swamp", "ocean", "rift"]},
+}
+
+
+def test_old_ten_biome_saves_become_six(world):
+    data = world_to_dict(world)
+    data["format_version"] = 2
+    data["biomes"] = LEGACY_SET
+    keys = sorted(data["cells"])
+    old = ["grassland", "hills", "taiga", "jungle", "swamp", "tundra", "ocean"]
+    for k, b in zip(keys, old):
+        data["cells"][k]["biome"] = b
+    data["history"] = [{"epoch": 0, "seed": 1, "biomes": {keys[0]: "tundra"}}]
+    data["gen_params"]["weight_overrides"] = {"ocean": 0, "taiga": 2}
+
+    loaded = world_from_dict(data)
+    assert set(loaded.biomes.biomes) == {"forest", "plains", "mountains", "desert", "water", "snow", "rift"}
+    got = [loaded.cells[Hex.parse(k)].biome for k in keys[:len(old)]]
+    assert got == ["plains", "plains", "forest", "forest", "forest", "snow", "water"]
+    assert loaded.history[0].biomes[Hex.parse(keys[0])] == "snow"
+    assert loaded.gen_params.weight_overrides == {"water": 0, "forest": 2}
+    assert {c.biome for c in loaded.cells.values()} <= set(loaded.biomes.biomes)
+    run_storm(loaded, seed=3)  # and storms still work
+
+
+def test_custom_biome_sets_are_not_migrated(world):
+    data = world_to_dict(world)
+    data["format_version"] = 2
+    loaded = world_from_dict(data)
+    assert loaded.biomes.to_dict() == world.biomes.to_dict()

@@ -1,7 +1,9 @@
 # Random Events — Requirements & Open Questions
 
 Status: **rounds 1 and 2 answered. The current plan is "Proposed v1 design" in the synthesis, as
-amended by "Round 2 answers" at the bottom.** Nothing is built yet.
+amended by "Round 2 answers" at the bottom.** v1 is built: the Generate tab, Locations and
+Events (several events per location), table files with a manifest, generic samples, and party
+tokens. Story threads (multi-part entries) are not built yet.
 
 ## What we know so far
 

@@ -14,55 +14,35 @@ default_affinity = 0.3
 same_affinity = 0.4
 rift = "rift"
 
-[biomes.grassland]
-name = "Grassland"
-color = "#a8c66c"
-weight = 1.2
-
 [biomes.forest]
 name = "Forest"
 color = "#3f7d3a"
 weight = 1.2
 
-[biomes.hills]
-name = "Hills"
-color = "#b39b65"
-weight = 0.8
+[biomes.plains]
+name = "Plains"
+color = "#a8c66c"
+weight = 1.3
 
 [biomes.mountains]
 name = "Mountains"
 color = "#8a807b"
-weight = 0.6
+weight = 0.7
 
 [biomes.desert]
 name = "Desert"
 color = "#e6cd84"
-weight = 0.7
+weight = 0.8
 
-[biomes.tundra]
-name = "Tundra"
-color = "#d3dfe2"
-weight = 0.5
-
-[biomes.taiga]
-name = "Taiga"
-color = "#4f7563"
-weight = 0.6
-
-[biomes.jungle]
-name = "Jungle"
-color = "#1d5c36"
-weight = 0.5
-
-[biomes.swamp]
-name = "Swamp"
-color = "#6b7a4b"
-weight = 0.5
-
-[biomes.ocean]
-name = "Ocean"
+[biomes.water]
+name = "Water"
 color = "#3b6ea5"
-weight = 0.7
+weight = 0.8
+
+[biomes.snow]
+name = "Snow"
+color = "#dfe8eb"
+weight = 0.6
 
 [biomes.rift]
 name = "Void Rift"
@@ -70,34 +50,18 @@ color = "#8a2be2"
 weight = 0
 
 [affinity]
-"grassland/forest" = 0.9
-"grassland/hills" = 0.8
-"grassland/desert" = 0.6
-"grassland/swamp" = 0.5
-"grassland/ocean" = 0.6
-"grassland/tundra" = 0.3
-"forest/hills" = 0.8
-"forest/taiga" = 0.7
-"forest/jungle" = 0.6
-"forest/swamp" = 0.7
-"forest/mountains" = 0.5
+"forest/plains" = 0.9
+"forest/mountains" = 0.6
+"forest/water" = 0.6
+"forest/snow" = 0.4
 "forest/desert" = 0.1
-"hills/mountains" = 0.9
-"hills/desert" = 0.6
-"hills/tundra" = 0.4
-"mountains/tundra" = 0.7
-"mountains/taiga" = 0.7
+"plains/mountains" = 0.6
+"plains/desert" = 0.6
+"plains/water" = 0.7
+"plains/snow" = 0.3
+"mountains/snow" = 0.8
 "mountains/desert" = 0.5
-"desert/tundra" = 0.05
-"desert/jungle" = 0.1
-"desert/swamp" = 0.05
-"desert/taiga" = 0.05
-"desert/ocean" = 0.5
-"tundra/taiga" = 0.9
-"tundra/jungle" = 0.0
-"tundra/swamp" = 0.2
-"taiga/jungle" = 0.05
-"taiga/swamp" = 0.5
-"jungle/swamp" = 0.9
-"jungle/ocean" = 0.6
-"swamp/ocean" = 0.7
+"mountains/water" = 0.3
+"desert/water" = 0.4
+"desert/snow" = 0.02
+"water/snow" = 0.5
