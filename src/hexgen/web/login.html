@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hexgrid · Log in</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="authpage">
+  <form class="authbox" id="login">
+    <h1>Hexgrid</h1>
+    <label for="name">Name</label>
+    <input type="text" id="name" autocomplete="username" autocapitalize="none" required autofocus>
+    <label for="passphrase">Passphrase</label>
+    <input type="password" id="passphrase" autocomplete="current-password" required>
+    <p class="error" id="error" hidden></p>
+    <button class="primary" type="submit">Log in</button>
+    <p class="sub">New here or forgot your passphrase? Ask your GM for an invite link.</p>
+  </form>
+  <script type="module" src="/static/auth.js"></script>
+</body>
+</html>

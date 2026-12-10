@@ -9,9 +9,13 @@
 <body>
   <header>
     <h1>Hexgrid</h1>
-    <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span></span>
+    <nav class="tabs" id="tabs">
+      <button data-tab="map" class="active">Map</button>
+      <button data-tab="character">Character</button>
+    </nav>
+    <span class="meta"><span id="live" class="live" title="Live connection"></span> <span id="epoch"></span> · <span id="account"></span></span>
   </header>
-  <main>
+  <main id="map-view">
     <div class="mapwrap">
       <canvas id="map" class="mapcanvas"></canvas>
       <div class="zoom">
@@ -29,6 +33,12 @@
       </nav>
       <div id="panel"></div>
     </aside>
+  </main>
+  <main id="character-view" class="characters" hidden>
+    <section class="sheetwrap">
+      <nav class="sheet-picker chips" id="sheet-picker" hidden></nav>
+      <div id="my-sheet"></div>
+    </section>
   </main>
   <script type="module" src="/static/play.js"></script>
 </body>

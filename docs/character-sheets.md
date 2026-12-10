@@ -1,7 +1,9 @@
 # Character Sheets and Player Login — Design Proposal
 
-Status: **proposal, round 1 answered.** Jake's decisions are recorded at the bottom and folded
-into the sections below. No app code has been written for this.
+Status: **built** (steps 1–4 of the build plan). Jake's decisions are recorded at the bottom and
+folded into the sections below. Small differences from this plan in the build: sheet changes
+are sent as `{"ops": [...]}` batches, the API also has `GET /api/auth/me`, and players can't
+create sheets (the GM makes them).
 
 ## Goal
 

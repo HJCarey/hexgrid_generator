@@ -1,6 +1,7 @@
 // Player page: a read-only map showing only what the GM has revealed.
 import { HexMap, KIND_COLORS } from './hexmap.js';
-import { api, bindViewControls, connectUpdates, el, fill, multiline, renderLegend } from './ui.js';
+import { SheetView } from './sheet.js';
+import { accountMenu, api, bindViewControls, connectUpdates, el, fill, multiline, renderLegend } from './ui.js';
 
 const panel = document.getElementById('panel');
 const status = document.getElementById('status');
@@ -61,7 +62,7 @@ function showIntro() {
   fill(panel,
     el('h2', {}, 'The Known World'),
     el('p', { class: 'sub' }, 'Click a hex to see what your party knows about it.'),
-    data?.parties?.length && [el('h3', {}, 'Where you are'), data.parties.map(partyRow)],
+    data?.parties?.length > 0 && [el('h3', {}, 'Where you are'), data.parties.map(partyRow)],
   );
 }
 
@@ -122,7 +123,63 @@ async function showHex(q, r) {
   fill(panel, ...parts);
 }
 
+// --- Character tab: the player's own sheets ----------------------------------------
+
+const sheetRoot = document.getElementById('my-sheet');
+const sheetView = new SheetView(sheetRoot, { gm: false });
+let mySheets = [];
+let openSheet = localStorage.getItem('hexgen.sheet');  // which of my sheets I looked at last
+
+for (const btn of document.querySelectorAll('#tabs button')) {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+    document.getElementById('map-view').hidden = tab !== 'map';
+    document.getElementById('character-view').hidden = tab !== 'character';
+    if (tab === 'character') loadSheets();
+  });
+}
+
+async function loadSheets() {
+  mySheets = await api('GET', '/api/play/sheets');
+  if (!mySheets.some((s) => s.id === openSheet)) openSheet = mySheets[0]?.id ?? null;
+  const doc = mySheets.find((s) => s.id === openSheet);
+  if (!doc) {
+    renderSheetPicker();
+    sheetView.clear("Your GM hasn't given you a character yet.");
+    return;
+  }
+  if (sheetView.doc?.id === doc.id) sheetView.update(doc);
+  else sheetView.show(doc);
+  renderSheetPicker();
+}
+
+/** With more than one character, chips at the top switch between them. */
+function renderSheetPicker() {
+  const picker = document.getElementById('sheet-picker');
+  picker.hidden = mySheets.length < 2;
+  fill(picker, mySheets.map((s) => el('button', {
+    class: s.id === openSheet ? 'chip on' : 'chip',
+    onclick: () => { openSheet = s.id; localStorage.setItem('hexgen.sheet', s.id); sheetView.show(s); renderSheetPicker(); },
+  }, s.data.name || 'Unnamed')));
+}
+
 function onUpdate(msg) {
+  if (msg.type === 'sheet') {
+    const i = mySheets.findIndex((s) => s.id === msg.sheet.id);
+    if (i >= 0) {
+      const renamed = mySheets[i].data.name !== msg.sheet.data.name;
+      mySheets[i] = msg.sheet;
+      if (renamed) renderSheetPicker();
+    }
+    sheetView.update(msg.sheet);
+    return;
+  }
+  if (msg.type === 'sheets_changed') {
+    if (!document.getElementById('character-view').hidden) loadSheets();
+    else mySheets = [];
+    return;
+  }
   if (msg.type === 'cells' && data) {
     map.applyCells(msg.cells);
     renderLegend(document.getElementById('legend'), data);
@@ -136,8 +193,11 @@ function onUpdate(msg) {
     if (pane === 'details' && !selected) showIntro();
   } else if (msg.type === 'reload') {
     loadWorld();
+    if (!document.getElementById('character-view').hidden) loadSheets();
   }
 }
+
+accountMenu(document.getElementById('account'));
 
 connectUpdates('/ws/play', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

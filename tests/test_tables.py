@@ -8,6 +8,8 @@ from hexgen.generate import create_world
 from hexgen.model import Feature, Reveal
 from hexgen.serialize import load_world, save_world
 from hexgen.server import create_app
+
+from conftest import login_gm
 from hexgen.storm import run_storm
 from hexgen.tables import dice_table, fill_variables, load_pack, matching, parse_entry, roll_options
 
@@ -130,7 +132,7 @@ def client(tmp_path):
     world.cells[land[0]].reveal = Reveal.FULL
     path = tmp_path / "world.json"
     save_world(world, path)
-    return TestClient(create_app(path)), path, land[0], land[1]
+    return login_gm(TestClient(create_app(path))), path, land[0], land[1]
 
 
 def test_generate_and_use(client):
@@ -211,7 +213,7 @@ def test_generate_reads_campaign_tables(tmp_path):
     camp = tmp_path / "campaign"
     write(camp, "hexgen.toml", 'name = "Testland"\ntables = "tables"\n')
     write(camp / "tables", "drowned-chapel.md", ENTRY)
-    c = TestClient(create_app(path, content=camp))
+    c = login_gm(TestClient(create_app(path, content=camp)))
     res = c.post("/api/gm/generate", json={"q": h.q, "r": h.r, "count": 6}).json()
     assert res["pack"] == "Testland" and [o["entry"] for o in res["options"]] == ["drowned-chapel"]
     # Unique: once it's on the map it stops coming up. New files show up without a restart.

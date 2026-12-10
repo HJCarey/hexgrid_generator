@@ -67,9 +67,12 @@ Hex coordinates are axial `Q,R`. To find them, render with
 uv run hexgen serve world.json
 ```
 
-Then open <http://localhost:8000/gm> (you) and <http://localhost:8000/play> (players). To let other
-devices on your network connect, add `--host 0.0.0.0` and give players
-`http://<your-computer's-IP>:8000/play`. There is no login yet, so only do this on a network you trust.
+The first time, it asks you in the terminal for a GM login name and passphrase. Then open
+<http://localhost:8000/gm> and log in. Players join with invite links you make in the
+**Characters** tab (see [Logins and players](#logins-and-players)). To let other devices on your
+home network connect, add `--host 0.0.0.0` and make invite links from
+`http://<your-computer's-IP>:8000/gm`. To play over the internet, see
+[Playing online](#playing-online).
 
 Map controls (both views):
 
@@ -165,6 +168,84 @@ on the live world regenerate terrain with the current terrain sliders.
 
 To stop the server, press Ctrl+C in its terminal.
 
+### Logins and players
+
+Everyone logs in, including you. Logins and character sheets are saved in a **campaign folder**
+(`campaign/` next to the world file, or `--campaign DIR`), separate from the world, so storms and
+publishing a new world never touch them. `campaign/accounts.json` holds passphrase hashes and
+login sessions: keep it private and out of git.
+
+- **Add a player**: Characters tab → type their name → **Add player**. You get a one-time invite
+  link (valid 7 days), copied to your clipboard. Send it privately, e.g. a Discord DM.
+- They open it, choose a passphrase (8+ characters) and are logged in. Their browser stays
+  logged in for 90 days; after that they log in with their name and passphrase.
+- **Forgot their passphrase / new phone**: **New link**. The old passphrase stops working and
+  they're logged out everywhere.
+- **Log out**: ends all of that player's sessions. **Remove**: they can't log in any more; their
+  sheets are kept, unassigned.
+- A green dot means the player has the app open right now.
+- **Your own login**: `uv run hexgen gm-password world.json` changes the GM name or passphrase.
+  It's also the fix if you forget it.
+
+Passphrases are stored only as salted scrypt hashes, five wrong tries locks a name out for a
+minute, and requests from other websites are refused.
+
+### Character sheets (Characters tab)
+
+5e (2014 SRD) sheets for tracking, with no rules automation and no dice. **+ New sheet** makes a
+sheet; **Played by** assigns it to a player (a player can have several, and switches between
+them with the chips at the top of their Character tab). You can edit any sheet; players edit
+every field of their own sheets and can't see anyone else's. **GM notes** at the bottom are
+never sent to players. Changes show up live on both screens and are saved as you type.
+
+The only math the sheet does is on screen: ability modifiers, proficiency bonus from total
+level (type a number to override it), saving throw and skill totals, and passive Perception.
+Click a skill's dot to cycle ○ none → ● proficient → ◉ expertise; the small box next to each
+total is for extra bonuses. Sheets are saved one file each in `campaign/sheets/` (deleted
+sheets go to `campaign/sheets/deleted/`).
+
+| GM: Characters tab | Player: Character tab on a phone |
+|---|---|
+| ![GM characters tab](docs/images/web_gm_characters.png) | ![Player character sheet](docs/images/web_player_sheet.png) |
+
+### Playing online
+
+Players open a normal `https://` link; they don't install anything. **Never forward a router
+port straight to `hexgen serve`**: logins would cross the internet unencrypted. Put something
+that speaks HTTPS in front of it. Two good ways:
+
+**Option 1: port forward + Caddy + a free DuckDNS name** (no cost, about 20 minutes)
+
+1. At <https://www.duckdns.org>, sign in and pick a name, e.g. `valtarra.duckdns.org`. Set up
+   their small updater (instructions on the site for Windows and Linux) so the name follows
+   your home IP.
+2. Install [Caddy](https://caddyserver.com/docs/install). Make a file called `Caddyfile`:
+   ```
+   valtarra.duckdns.org {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+   and run `caddy run` in that folder (or install it as a service). Caddy gets and renews a
+   free HTTPS certificate by itself.
+3. On your router, forward ports **443** and **80** (TCP) to this computer. Port 80 is only used
+   for the certificate check and to redirect to HTTPS.
+4. Start the app on this computer only (the default `--host`), with its public address:
+   ```bash
+   uv run hexgen serve world.json --public-url https://valtarra.duckdns.org
+   ```
+5. Open <https://valtarra.duckdns.org/gm> and make invite links from there.
+
+Your home IP is visible to anyone who looks up the name, and internet scanners will poke at the
+login page now and then; that's expected and goes nowhere.
+
+**Option 2: Cloudflare Tunnel** (no router ports, home IP hidden; needs a domain on Cloudflare,
+about $10 a year): install `cloudflared`, create a tunnel for e.g. `game.yourdomain.com` pointing
+to `http://localhost:8000` (see Cloudflare's "Create a tunnel" guide), and start the app with
+`--public-url https://game.yourdomain.com`.
+
+The app trusts the forwarded-for headers only from this same computer (where Caddy or
+`cloudflared` run), and keeps the interactive API docs off unless you pass `--dev`.
+
 ![GM view while painting reveals](docs/images/web_gm_paint.png)
 
 ![Points of interest](docs/images/web_gm_pois.png)
@@ -206,6 +287,18 @@ src/hexgen/
   render.py     PNG previews
   views.py      what the GM sees vs. what players see (server-side filtering)
   server.py     FastAPI web server + live updates
-  web/          browser code: hexmap.js (the map), gm.js, play.js, ui.js, style.css
+  campaign.py   login check, Players list and character sheet API (campaign folder)
+  auth.py       accounts, passphrase hashing, invite links, sessions
+  sheets.py     character sheet format and the checks on every change
+  storage.py    safe (atomic) file saves
+  web/          browser code: hexmap.js (the map), gm.js, play.js, ui.js, style.css,
+                sheet.js (character sheet), characters.js (GM Characters tab), login pages
   cli.py        the `hexgen` command
 ```
+
+## Licence notes
+
+The character sheet uses names from the System Reference Document 5.1 ("SRD 5.1") by Wizards
+of the Coast LLC, available at <https://dnd.wizards.com/resources/systems-reference-document>.
+The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License,
+available at <https://creativecommons.org/licenses/by/4.0/legalcode>.

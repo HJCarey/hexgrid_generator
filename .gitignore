@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# hexgen: login secrets (passphrase hashes, sessions)
+accounts.json
+accounts.json.bak
