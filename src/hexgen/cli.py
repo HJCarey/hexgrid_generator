@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from .params import GenParams, RiftParams
 from .render import contact_sheet, render_play, render_world
 from .serialize import load_world, save_world
 from .storm import run_storm
+from .tables import load_pack
 
 
 def _hex(text: str) -> Hex:
@@ -39,7 +41,7 @@ def _add_gen_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--speckle", type=float, default=d.speckle,
                    help=f"chance per hex of a small odd patch (default {d.speckle:g})")
     p.add_argument("--weight", action="append", default=[], metavar="BIOME=W",
-                   help="override a biome's weight, e.g. --weight ocean=0 (repeatable)")
+                   help="override a biome's weight, e.g. --weight water=0 (repeatable)")
     p.add_argument("--layers", default="3,2", metavar="R1,R2",
                    help="cluster radius of each layer above play: regions, continents "
                         "(default 3,2 = 37-hex regions, 19-region continents)")
@@ -213,7 +215,32 @@ def cmd_serve(args: argparse.Namespace) -> None:
     print(f"Player view: http://{shown}:{args.port}/play")
     if args.host == "0.0.0.0":
         print("Listening on all network interfaces: other devices can use this computer's IP address.")
-    serve(args.world, host=args.host, port=args.port)
+    pack = load_pack(args.content)
+    print(f"Tables:      {pack.name} ({len(pack.entries)} entries from {pack.root})")
+    for problem in pack.problems:
+        print(f"  warning: {problem}")
+    serve(args.world, host=args.host, port=args.port, content=args.content)
+
+
+def cmd_tables(args: argparse.Namespace) -> None:
+    from .tables import TYPES, dice_table, matching
+
+    pack = load_pack(args.content)
+    print(f"{pack.name}: {len(pack.entries)} entries in {pack.root}")
+    for problem in pack.problems:
+        print(f"  warning: {problem}")
+    for etype in [args.type] if args.type else TYPES:
+        entries = matching(pack, etype, args.biome, args.tier)
+        die, rows = dice_table(entries)
+        print(f"\n{etype.title()}s · {args.biome} · d{die}")
+        width = len(str(die))
+        for low, high, e in rows:
+            faces = f"{low}" if low == high else f"{low}-{high}"
+            extra = " · ".join(x for x in [e.kind, e.weight_label, "unique" if e.unique else "",
+                                           e.status if e.status not in ("draft", "sample") else ""] if x)
+            print(f"  {faces:>{width * 2 + 1}}  {e.name}  ({extra})")
+        if not rows:
+            print("  (nothing fits)")
 
 
 def cmd_export(args: argparse.Namespace) -> None:
@@ -242,6 +269,11 @@ def cmd_import(args: argparse.Namespace) -> None:
           f"{report.skipped} already present")
     for note in report.notes:
         print(f"note: {note}")
+
+
+def _content_default() -> Path | None:
+    value = os.environ.get("HEXGEN_CONTENT")
+    return Path(value) if value else None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -313,7 +345,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1",
                    help="127.0.0.1 = this computer only (default); 0.0.0.0 = your whole network")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--content", type=Path, default=_content_default(),
+                   help="campaign folder with a hexgen.toml (or a tables folder) for the hex generator; "
+                        "default: $HEXGEN_CONTENT, else the built-in sample tables")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("tables", help="print the hex generator's tables as d20/d100 tables")
+    p.add_argument("--content", type=Path, default=_content_default(),
+                   help="campaign folder (default: $HEXGEN_CONTENT, else the built-in samples)")
+    p.add_argument("--biome", default="any", help="e.g. forest (default: any, the shared entries only)")
+    p.add_argument("--type", choices=["location", "event"], help="only this table")
+    p.add_argument("--tier", type=int, help="only entries for this tier")
+    p.set_defaults(func=cmd_tables)
 
     p = sub.add_parser("export", help="save a world's features, notes, bubbles and names to a file")
     p.add_argument("world", type=Path)

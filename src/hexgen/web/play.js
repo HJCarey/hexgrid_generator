@@ -58,10 +58,23 @@ async function loadWorld() {
 }
 
 function showIntro() {
-  fill(panel, 
+  fill(panel,
     el('h2', {}, 'The Known World'),
     el('p', { class: 'sub' }, 'Click a hex to see what your party knows about it.'),
+    data?.parties?.length && [el('h3', {}, 'Where you are'), data.parties.map(partyRow)],
   );
+}
+
+function partyRow(p) {
+  return el('button', {
+    class: 'listrow',
+    onclick: () => { map.select(...p.hex); map.centerOnHex(...p.hex, Math.max(map.cam.s, 18)); showHex(...p.hex); },
+  }, el('span', { class: 'dot', style: `background:${p.color}` }),
+  el('span', { class: 'grow' }, el('div', { class: 'name' }, p.name), el('div', { class: 'sub' }, `Hex ${p.hex.join(',')}`)));
+}
+
+function partiesAt(q, r) {
+  return (data?.parties || []).filter((p) => p.hex[0] === q && p.hex[1] === r);
 }
 
 function featureCard(f) {
@@ -72,7 +85,9 @@ function featureCard(f) {
     el('div', { class: 'kind' }, tags.join(' · ')),
     el('div', { class: 'name' }, f.name),
     f.location_only ? el('p', { class: 'sub' }, 'You know roughly where it is, but nobody has been here yet.')
-      : f.public_text && multiline(f.public_text));
+      : f.public_text && multiline(f.public_text),
+    f.events?.map((e) => el('div', { class: 'card event' },
+      el('div', { class: 'name' }, e.name), e.public_text && multiline(e.public_text))));
 }
 
 async function showHex(q, r) {
@@ -94,7 +109,8 @@ async function showHex(q, r) {
     el('div', { class: 'sub' }, `Hex ${h.q},${h.r}`),
     el('div', { class: 'badges' },
       h.rift && el('span', { class: 'badge rift' }, 'Void Rift'),
-      h.bubbles.map((b) => el('span', { class: 'badge bubble' }, `🛡 ${b}`))),
+      h.bubbles.map((b) => el('span', { class: 'badge bubble' }, `🛡 ${b}`)),
+      partiesAt(q, r).map((p) => el('span', { class: 'badge', style: `border-color:${p.color}` }, `⚑ ${p.name}`))),
   ];
   if (h.reveal === 'biome') {
     parts.push(el('p', { class: 'empty' }, 'Seen from afar — not yet scouted.'), known);
@@ -115,6 +131,9 @@ function onUpdate(msg) {
   } else if (msg.type === 'bubbles') {
     data.bubbles = msg.bubbles;
     map.setBubbles(msg.bubbles);
+  } else if (msg.type === 'parties' && data) {
+    map.setParties(msg.parties);
+    if (pane === 'details' && !selected) showIntro();
   } else if (msg.type === 'reload') {
     loadWorld();
   }

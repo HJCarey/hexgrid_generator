@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .hexmath import Hex
-from .model import Bubble, DisplacedFeature, Feature, RegionInfo, Reveal, World
+from .hexmath import Hex, axial_to_offset, offset_to_axial
+from .model import Bubble, DisplacedFeature, Feature, Party, RegionInfo, Reveal, World
 
 CONTENT_FORMAT = "hexgen-content"
 CONTENT_VERSION = 1
@@ -47,15 +47,15 @@ class ImportReport:
 
 
 def _feature_out(f: Feature) -> dict[str, Any]:
-    return {"id": f.id, "kind": f.kind, "name": f.name, "public_text": f.public_text,
-            "private_text": f.private_text, "revealed": f.revealed, "bubble": f.bubble, "known": f.known}
+    return f.to_dict()
 
 
 def _feature_in(d: dict[str, Any], knowledge: bool) -> Feature:
-    f = Feature(**{k: v for k, v in d.items() if k in Feature.__dataclass_fields__})
+    f = Feature.from_dict(d)
     if not knowledge:
-        f.revealed = False
-        f.known = False
+        for x in f.walk():
+            x.revealed = False
+            x.known = False
     return f
 
 
@@ -83,6 +83,8 @@ def export_content(world: World) -> dict[str, Any]:
                       for d in world.displaced],
         "names": [{"level": level, "hex": h.key(), "name": r.name, "public_notes": r.public_notes,
                    "private_notes": r.private_notes} for (level, h), r in sorted(world.regions.items())],
+        "parties": [{"id": p.id, "name": p.name, "color": p.color, "hex": p.hex.key()}
+                    for p in world.parties.values()],
     }
 
 
@@ -100,6 +102,15 @@ def import_content(world: World, content: dict[str, Any], options: CarryOptions 
     report = ImportReport()
     grid = world.grid
     existing = {f.id for c in world.cells.values() for f in c.features}
+    if opts.features:
+        # Party tokens come along with features. Off-map ones land on the nearest edge hex.
+        for p in content.get("parties", []):
+            if p["id"] in world.parties:
+                continue
+            col, row = axial_to_offset(Hex.parse(p["hex"]))
+            col = col % world.width if world.wrap else max(0, min(col, world.width - 1))
+            target = offset_to_axial(col, max(0, min(row, world.height - 1)))
+            world.parties[p["id"]] = Party(p["name"], target, p.get("color", "#e8463c"), p["id"])
     existing |= {d.feature.id for d in world.displaced}
 
     if opts.features:
@@ -115,7 +126,8 @@ def import_content(world: World, content: dict[str, Any], options: CarryOptions 
                 existing.add(features[-1].id)
             if target is None:
                 for f in features:
-                    f.revealed = f.known = False
+                    for x in f.walk():
+                        x.revealed = x.known = False
                     world.displaced.append(DisplacedFeature(f, from_hex=old, epoch=world.epoch))
                 report.to_displaced += len(features)
                 continue

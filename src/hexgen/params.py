@@ -19,7 +19,7 @@ class GenParams:
     affinity_strength: float = 2.0
     # Chance per hex of a small out-of-place patch inside a region.
     speckle: float = 0.02
-    # Per-biome weight overrides, e.g. {"ocean": 0} to disable oceans.
+    # Per-biome weight overrides, e.g. {"water": 0} to disable water.
     weight_overrides: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

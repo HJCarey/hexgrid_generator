@@ -39,6 +39,42 @@ class Feature:
     # Players know roughly where it is (someone pointed it out on a map), even
     # if they haven't scouted the hex. They see a marker and its name.
     known: bool = False
+    # Events that happen at this place (a location can hold several). They
+    # travel with it: through storms, into the displaced pool, between worlds.
+    events: list[Feature] = field(default_factory=list)
+    # The table entry it was rolled from (e.g. "drowned-chapel"), if any.
+    source: str = ""
+    id: str = field(default_factory=new_id)
+
+    def to_dict(self) -> dict:
+        d = {"id": self.id, "kind": self.kind, "name": self.name, "public_text": self.public_text,
+             "private_text": self.private_text, "revealed": self.revealed, "bubble": self.bubble,
+             "known": self.known}
+        if self.source:
+            d["source"] = self.source
+        if self.events:
+            d["events"] = [e.to_dict() for e in self.events]
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Feature:
+        known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "events"}
+        return cls(**known, events=[cls.from_dict(e) for e in d.get("events", [])])
+
+    def walk(self):
+        """This feature, then the events attached to it."""
+        yield self
+        yield from self.events
+
+
+@dataclass
+class Party:
+    """A party token on the map. The GM moves it; players can see it.
+    Storms leave it where it is."""
+
+    name: str
+    hex: Hex
+    color: str = "#e8463c"
     id: str = field(default_factory=new_id)
 
 
@@ -115,6 +151,7 @@ class World:
     regions: dict[tuple[int, Hex], RegionInfo] = field(default_factory=dict)
     displaced: list[DisplacedFeature] = field(default_factory=list)
     history: list[EpochRecord] = field(default_factory=list)
+    parties: dict[str, Party] = field(default_factory=dict)
     # Bumped whenever terrain changes outside a storm (e.g. the GM paints a
     # biome), so cached layer summaries know to rebuild. Not saved.
     terrain_version: int = field(default=0, compare=False)
@@ -160,6 +197,24 @@ class World:
         """Move a feature from the displaced pool onto the map."""
         entry = self.displaced.pop(index)
         return self.add_feature(h, entry.feature)
+
+    def find_feature(self, fid: str) -> tuple[Hex, Feature, Feature | None] | None:
+        """Find a feature or attached event by id: (hex, feature, the location it's attached to)."""
+        for h, cell in self.cells.items():
+            for f in cell.features:
+                if f.id == fid:
+                    return h, f, None
+                for e in f.events:
+                    if e.id == fid:
+                        return h, e, f
+        return None
+
+    def used_sources(self) -> set[str]:
+        """Table entries already on the map or in the displaced pool."""
+        used = set()
+        for f in [f for c in self.cells.values() for f in c.features] + [d.feature for d in self.displaced]:
+            used.update(x.source for x in f.walk() if x.source)
+        return used
 
     def biome_map(self) -> dict[Hex, str]:
         return {h: c.biome for h, c in self.cells.items()}

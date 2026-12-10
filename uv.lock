@@ -94,6 +94,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "pillow" },
+    { name = "pyyaml" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -107,6 +108,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "pillow", specifier = ">=10.1" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
 ]
 

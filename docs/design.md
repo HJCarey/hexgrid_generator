@@ -90,7 +90,7 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 - Region growing: scatter seed points, assign each a biome, grow regions outward with noise
   for organic borders.
-- A biome-affinity table biases neighbours (taiga next to tundra, not next to desert).
+- A biome-affinity table biases neighbours (snow next to mountains, not next to desert).
 - Tunable parameters: region size, variance, border raggedness, biome weights.
 - Every generation is seeded so results are reproducible.
 - **Draft → publish** workflow: the GM generates/edits a draft, previews it, then pushes it
@@ -111,11 +111,12 @@ A self-hosted web app for running a D&D campaign in a world reshaped by portal s
 
 ### Biomes (starting list, will change)
 
-Current default list: grassland, forest, jungle, desert, tundra, taiga, swamp, mountains, hills,
-ocean/lake, plus the special Void Rift.
+**Decided:** six simple biomes: forest, plains, mountains, desert, water, snow, plus the
+special Void Rift. Details and more biomes come later.
 
-**Decided (next build step):** cut the default list to six simple biomes: forest, plains,
-mountains, desert, water, snow (plus the rift). Details and more biomes come later.
+Worlds saved with the old ten-biome default are converted when loaded: grassland and hills →
+plains; jungle, taiga and swamp → forest; tundra → snow; ocean → water. Worlds that use a
+custom biome file (`--biomes`) are left alone.
 
 ### Features & events
 
@@ -152,9 +153,10 @@ mountains, desert, water, snow (plus the rift). Details and more biomes come lat
    worlds.
 4. 🟡 **Player UI** — done: filtered map, hex details, live updates over WebSockets, phone layout.
    To do: login.
-5. **Features & random tables.** Features, known locations, bubbles, POI lists and content
-   carry-over are done. Next: the hex generator (Locations and Events), party tokens and story
-   threads. Requirements in [`random-events.md`](random-events.md).
+5. 🟡 **Features & random tables.** Done: features, known locations, bubbles, POI lists, content
+   carry-over, the hex generator (Locations and Events, events attached to locations, tables
+   read from a campaign folder or the built-in samples) and party tokens. Next: story threads
+   (multi-part entries with a "To place" list). Requirements in [`random-events.md`](random-events.md).
 6. **LLM event generation.**
 7. **Hosting** — expose the home server to players.
 
