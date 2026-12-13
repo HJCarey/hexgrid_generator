@@ -6,9 +6,10 @@ publishing a new world never touch them. They live in a campaign folder
 
     campaign/accounts.json     players, the GM, passphrase hashes, sessions (secret)
     campaign/sheets/*.json     one file per character sheet
+    campaign/chat.jsonl        the session chat and dice rolls (see chat.py)
 
 ``install(app, ...)`` adds the login pages, the login check in front of every
-GM and player route, the Players list for the GM, and the sheet API.
+GM and player route, the Players list for the GM, the sheet API and the chat.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from pydantic import BaseModel
 
 from .auth import SESSION_DAYS, Account, AccountStore, AuthError
+from .chat import ChatError, ChatLog, can_see
 from .sheets import SheetError, SheetStore, apply_op, for_player, summary
 
 COOKIE = "hexgen_session"
@@ -41,6 +43,7 @@ class Campaign:
         self.public_url = public_url.rstrip("/") if public_url else None
         self.accounts = AccountStore(folder / "accounts.json")
         self.sheets = SheetStore(folder / "sheets")
+        self.chat = ChatLog(folder / "chat.jsonl")
         self.lock = asyncio.Lock()
         self.sockets: dict[WebSocket, tuple[str, str]] = {}  # socket -> (account id, audience)
         self._save_task: asyncio.Task | None = None
@@ -108,6 +111,17 @@ class Campaign:
             if audience == "gm" or aid in accounts:
                 await self._send(ws, {"type": "sheets_changed"})
 
+    async def push_all(self, msg: dict[str, Any]) -> None:
+        """Send to every logged-in screen, GM and players alike."""
+        for ws in list(self.sockets):
+            await self._send(ws, msg)
+
+    async def push_chat(self, chat_msg: dict[str, Any]) -> None:
+        """Send a new chat message to everyone allowed to see it."""
+        for ws, (aid, audience) in list(self.sockets.items()):
+            if can_see(chat_msg, aid, audience == "gm"):
+                await self._send(ws, {"type": "chat", "message": chat_msg})
+
     async def push_players(self) -> None:
         for ws, (_, audience) in list(self.sockets.items()):
             if audience == "gm":
@@ -154,6 +168,11 @@ class OwnerBody(BaseModel):
 
 class OpsBody(BaseModel):
     ops: list[dict[str, Any]]
+
+
+class ChatBody(BaseModel):
+    text: str
+    sheet: str | None = None  # the character the player is speaking as (default: their first)
 
 
 def install(app: FastAPI, campaign: Campaign, static_dir: Path) -> None:
@@ -403,3 +422,38 @@ def install(app: FastAPI, campaign: Campaign, static_dir: Path) -> None:
             sheets.delete(sid)
         await campaign.push_list({doc["owner"]})
         return {"deleted": sid}
+
+    # --- the session chat (everyone sees everything; only the GM can clear it) -------
+
+    @app.get("/api/play/chat")
+    def chat_history(request: Request) -> dict[str, Any]:
+        acct = me(request)
+        return {"messages": campaign.chat.recent(acct.id, acct.role == "gm")}
+
+    def character_name(acct: Account, sheet_id: str | None) -> str | None:
+        """The name of the character a player speaks as: the sheet they have open, or
+        their first sheet. The GM speaks as themselves."""
+        if acct.role == "gm":
+            return None
+        owned = sheets.owned_by(acct.id)
+        doc = next((d for d in owned if d["id"] == sheet_id), owned[0] if owned else None)
+        return (doc["data"].get("name") or "").strip() or None if doc else None
+
+    @app.post("/api/play/chat")
+    async def chat_post(request: Request, body: ChatBody) -> dict[str, Any]:
+        acct = me(request)
+        async with campaign.lock:
+            try:
+                msg = campaign.chat.post(acct.id, acct.name, acct.role, body.text,
+                                         character=character_name(acct, body.sheet))
+            except ChatError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        await campaign.push_chat(msg)
+        return msg
+
+    @app.delete("/api/gm/chat")
+    async def chat_clear() -> dict[str, Any]:
+        async with campaign.lock:
+            archived = campaign.chat.clear()
+        await campaign.push_all({"type": "chat_cleared"})
+        return {"cleared": True, "archived_as": archived}

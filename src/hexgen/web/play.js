@@ -1,6 +1,7 @@
 // Player page: a read-only map showing only what the GM has revealed.
 import { HexMap, KIND_COLORS } from './hexmap.js';
 import { SheetView } from './sheet.js';
+import { initChat } from './chat.js';
 import { accountMenu, api, bindViewControls, connectUpdates, el, fill, multiline, renderLegend } from './ui.js';
 
 const panel = document.getElementById('panel');
@@ -165,6 +166,7 @@ function renderSheetPicker() {
 }
 
 function onUpdate(msg) {
+  chat.onMessage(msg);
   if (msg.type === 'sheet') {
     const i = mySheets.findIndex((s) => s.id === msg.sheet.id);
     if (i >= 0) {
@@ -198,6 +200,7 @@ function onUpdate(msg) {
 }
 
 accountMenu(document.getElementById('account'));
+const chat = initChat({ sheet: () => openSheet });
 
 connectUpdates('/ws/play', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

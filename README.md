@@ -208,6 +208,32 @@ sheets go to `campaign/sheets/deleted/`).
 |---|---|
 | ![GM characters tab](docs/images/web_gm_characters.png) | ![Player character sheet](docs/images/web_player_sheet.png) |
 
+### Chat and dice
+
+Every page (GM and players, on every tab) has a **💬 Chat** button at the bottom right. It opens
+a session chat that everyone logged in can read and write, and it shows a count of unread
+messages while it's folded away. Messages are saved as they arrive in `campaign/chat.jsonl`, so
+the chat is still there after a restart. Storms and new worlds don't touch it.
+
+Roll dice by typing a command in the chat. The server rolls, so nobody can fake a result:
+
+- `/roll 3d6`, `/roll 3d4+4`, `/roll 1d20-1`. `/roll d20` means `1d20`, and `/r` is short for `/roll`.
+- Text after the dice is a label: `/roll 1d20+5 stealth` shows as *Sam rolled 1d20+5 (stealth)*.
+- Up to 100 dice with 2 to 1000 sides, plus one `+` or `-` number. No stat math: add your own
+  modifiers.
+- `/gmroll` (or `/gr`) rolls secretly: only the GM and the person who rolled see it, marked 🔒.
+  The GM can use it for rolls the players shouldn't see.
+- In the message box, the up arrow brings back your earlier messages, so re-rolling is quick.
+
+Players show up by their character's name with their login name after it, like
+*Aravilar Moonglow (Sam)*. A player with several characters speaks as the one open on their
+Character tab. A player with no character yet, and the GM, show their login name.
+
+The GM has a **Clear chat** link in the chat header. It empties the chat for everyone. The old
+log isn't deleted: it's renamed to `campaign/chat-<date>-<time>.jsonl`.
+
+![Chat with dice rolls](docs/images/web_chat.png)
+
 ### Playing online
 
 Players open a normal `https://` link; they don't install anything. **Never forward a router
@@ -287,12 +313,13 @@ src/hexgen/
   render.py     PNG previews
   views.py      what the GM sees vs. what players see (server-side filtering)
   server.py     FastAPI web server + live updates
-  campaign.py   login check, Players list and character sheet API (campaign folder)
+  campaign.py   login check, Players list, character sheet and chat API (campaign folder)
+  chat.py       session chat log and the /roll dice parser
   auth.py       accounts, passphrase hashing, invite links, sessions
   sheets.py     character sheet format and the checks on every change
   storage.py    safe (atomic) file saves
   web/          browser code: hexmap.js (the map), gm.js, play.js, ui.js, style.css,
-                sheet.js (character sheet), characters.js (GM Characters tab), login pages
+                sheet.js (character sheet), characters.js (GM Characters tab), chat.js, login pages
   cli.py        the `hexgen` command
 ```
 
