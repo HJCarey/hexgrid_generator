@@ -3,6 +3,7 @@
 import { HexMap, KIND_COLORS } from './hexmap.js';
 import { initBuilder } from './builder.js';
 import { initCharacters } from './characters.js';
+import { initChat } from './chat.js';
 import { accountMenu, api, bindViewControls, connectUpdates, el, fill, renderLegend, toast } from './ui.js';
 
 const panel = document.getElementById('panel');
@@ -723,6 +724,7 @@ let layersTimer = 0;
 let poiTimer = 0;
 
 function onUpdate(msg) {
+  chat.onMessage(msg);
   if (['sheet', 'sheets_changed', 'players_changed'].includes(msg.type)) { characters.onMessage(msg); return; }
   if (msg.type === 'reload') characters.onMessage(msg);
   if (!data) return;
@@ -765,6 +767,7 @@ function onUpdate(msg) {
 const characters = initCharacters();
 characters.start();
 accountMenu(document.getElementById('account'));
+const chat = initChat({ gm: true });
 
 connectUpdates('/ws/gm', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();
