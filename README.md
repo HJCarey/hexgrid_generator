@@ -221,7 +221,13 @@ Roll dice by typing a command in the chat. The server rolls, so nobody can fake 
 - Text after the dice is a label: `/roll 1d20+5 stealth` shows as *Sam rolled 1d20+5 (stealth)*.
 - Up to 100 dice with 2 to 1000 sides, plus one `+` or `-` number. No stat math: add your own
   modifiers.
+- `/gmroll` (or `/gr`) rolls secretly: only the GM and the person who rolled see it, marked 🔒.
+  The GM can use it for rolls the players shouldn't see.
 - In the message box, the up arrow brings back your earlier messages, so re-rolling is quick.
+
+Players show up by their character's name with their login name after it, like
+*Aravilar Moonglow (Sam)*. A player with several characters speaks as the one open on their
+Character tab. A player with no character yet, and the GM, show their login name.
 
 The GM has a **Clear chat** link in the chat header. It empties the chat for everyone. The old
 log isn't deleted: it's renamed to `campaign/chat-<date>-<time>.jsonl`.

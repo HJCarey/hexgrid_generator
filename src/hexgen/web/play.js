@@ -200,7 +200,7 @@ function onUpdate(msg) {
 }
 
 accountMenu(document.getElementById('account'));
-const chat = initChat();
+const chat = initChat({ sheet: () => openSheet });
 
 connectUpdates('/ws/play', onUpdate, (on) => document.getElementById('live').classList.toggle('on', on));
 loadWorld();

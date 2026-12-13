@@ -7,6 +7,7 @@ chat, the old file is renamed (``chat-YYYYMMDD-HHMMSS.jsonl``) rather than
 deleted, so old sessions can still be read.
 
 Rolls happen here on the server, so nobody can fake a result in their browser.
+``/gmroll`` rolls secretly: only the GM and the person who rolled see it.
 """
 
 from __future__ import annotations
@@ -33,9 +34,10 @@ ROLL_RE = re.compile(
     r"^\s*(?P<n>\d*)\s*d\s*(?P<sides>\d+)\s*(?:(?P<sign>[+-])\s*(?P<mod>\d+))?(?:\s+(?P<label>.*?))?\s*$",
     re.IGNORECASE)
 ROLL_COMMANDS = ("/roll", "/r")
+SECRET_COMMANDS = ("/gmroll", "/gr")
 
-ROLL_HELP = ("Roll dice like /roll 3d6, /roll 3d4+4 or /roll 1d20-1 stealth "
-             f"(up to {MAX_DICE} dice with up to {MAX_SIDES} sides).")
+ROLL_HELP = ("Roll dice like /roll 3d6, /roll 3d4+4 or /roll 1d20-1 stealth, or use /gmroll "
+             f"to roll where only the GM sees it (up to {MAX_DICE} dice with up to {MAX_SIDES} sides).")
 
 
 class ChatError(ValueError):
@@ -97,6 +99,10 @@ def split_command(text: str) -> tuple[str | None, str]:
     return cmd.lower(), rest
 
 
+def can_see(msg: dict[str, Any], viewer_id: str | None, gm: bool) -> bool:
+    return gm or not msg.get("secret") or msg.get("author_id") == viewer_id
+
+
 class ChatLog:
     """Messages in memory, mirrored to an append-only JSON-lines file."""
 
@@ -120,11 +126,15 @@ class ChatLog:
                         continue  # a line cut short by a crash; skip it
         self._next = max((m.get("id", 0) for m in self.messages), default=0) + 1
 
-    def recent(self, limit: int = HISTORY) -> list[dict[str, Any]]:
-        return self.messages[-limit:]
+    def recent(self, viewer_id: str | None = None, gm: bool = True,
+               limit: int = HISTORY) -> list[dict[str, Any]]:
+        """The last messages this viewer may see (secret rolls: the GM and the roller only)."""
+        return [m for m in self.messages if can_see(m, viewer_id, gm)][-limit:]
 
-    def post(self, author_id: str, author: str, role: str, text: str) -> dict[str, Any]:
-        """Add a message (or run a /roll). Returns the stored message."""
+    def post(self, author_id: str, author: str, role: str, text: str,
+             character: str | None = None) -> dict[str, Any]:
+        """Add a message (or run a /roll). Returns the stored message.
+        ``character`` is the name of the character the author is playing, if any."""
         text = text.strip()
         if not text:
             raise ChatError("The message is empty.")
@@ -132,10 +142,14 @@ class ChatLog:
             raise ChatError(f"Messages can be at most {MAX_TEXT} characters.")
         msg: dict[str, Any] = {"id": self._next, "time": time.time(), "author_id": author_id,
                                "author": author, "role": role}
+        if character:
+            msg["character"] = character
         cmd, rest = split_command(text)
-        if cmd in ROLL_COMMANDS:
+        if cmd in ROLL_COMMANDS or cmd in SECRET_COMMANDS:
             msg["kind"] = "roll"
             msg["roll"] = roll(rest).to_dict()
+            if cmd in SECRET_COMMANDS:
+                msg["secret"] = True
         elif cmd is not None:
             raise ChatError(f"Unknown command {cmd}. {ROLL_HELP}")
         else:

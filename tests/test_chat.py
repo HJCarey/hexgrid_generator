@@ -99,3 +99,32 @@ def test_chat_api(table):
     sam.post("/api/play/chat", json={"text": "still here"})
     fresh = create_app(tmp_path / "world.json")
     assert [m["text"] for m in fresh.state.campaign.chat.recent()] == ["still here"]
+
+
+def test_character_names_and_secret_rolls(table):
+    app, gm, sam, tmp_path = table
+    sam_id = next(p["id"] for p in gm.get("/api/gm/players").json() if p["name"] == "Sam")
+    # No character yet: just the login name.
+    assert "character" not in sam.post("/api/play/chat", json={"text": "hi"}).json()
+    a = gm.post("/api/gm/sheets", json={"name": "Aravilar Moonglow", "owner": sam_id}).json()
+    b = gm.post("/api/gm/sheets", json={"name": "Bram", "owner": sam_id}).json()
+    assert sam.post("/api/play/chat", json={"text": "hi"}).json()["character"] == "Aravilar Moonglow"
+    assert sam.post("/api/play/chat", json={"text": "hi", "sheet": b["id"]}).json()["character"] == "Bram"
+    other = gm.post("/api/gm/sheets", json={"name": "Not Sam's"}).json()
+    assert sam.post("/api/play/chat", json={"text": "hi", "sheet": other["id"]}).json()["character"] == "Aravilar Moonglow"
+    assert "character" not in gm.post("/api/play/chat", json={"text": "GM here", "sheet": a["id"]}).json()
+
+    # A second player, Alex, doesn't see Sam's /gmroll; Sam and the GM do.
+    res = gm.post("/api/gm/players", json={"name": "Alex"}).json()
+    alex = TestClient(app)
+    alex.post("/api/auth/join", json={"token": res["invite_url"].rsplit("/", 1)[1], "passphrase": "pass phrase"})
+    with alex.websocket_connect("/ws/play") as alex_ws, gm.websocket_connect("/ws/gm") as gm_ws:
+        secret = sam.post("/api/play/chat", json={"text": "/gmroll 1d20+2 insight"}).json()
+        assert secret["secret"] and secret["roll"]["label"] == "insight"
+        assert gm_ws.receive_json()["message"]["id"] == secret["id"]
+        sam.post("/api/play/chat", json={"text": "out loud"})
+        assert alex_ws.receive_json()["message"]["text"] == "out loud"  # the secret roll was skipped
+    ids = lambda c: [m["id"] for m in c.get("/api/play/chat").json()["messages"]]
+    assert secret["id"] in ids(gm) and secret["id"] in ids(sam) and secret["id"] not in ids(alex)
+    gm_secret = gm.post("/api/play/chat", json={"text": "/gr d100"}).json()
+    assert gm_secret["id"] not in ids(sam) and gm_secret["id"] not in ids(alex)

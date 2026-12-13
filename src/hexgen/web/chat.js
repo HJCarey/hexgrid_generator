@@ -1,5 +1,6 @@
 // The session chat: a panel docked at the bottom right of every tab, for the GM
-// and the players. "/roll 3d6" style rolls are done by the server (see chat.py).
+// and the players. "/roll 3d6" style rolls are done by the server (see chat.py);
+// "/gmroll" rolls are seen only by the GM and the person who rolled.
 import { api, el, fill, toast } from './ui.js';
 
 const OPEN_KEY = 'hexgen.chat.open';
@@ -25,9 +26,11 @@ function rollBody(r) {
 
 /**
  * Build the chat panel and add it to the page.
- * `gm`: show the GM's "Clear chat" button. Returns { onMessage } for live updates.
+ * `gm`: show the GM's "Clear chat" button. `sheet`: a function giving the id of the
+ * character sheet a player has open, so they speak as that character.
+ * Returns { onMessage } for live updates.
  */
-export function initChat({ gm = false } = {}) {
+export function initChat({ gm = false, sheet = () => null } = {}) {
   let open = localStorage.getItem(OPEN_KEY) === '1';
   let unread = 0;
   let me = null;
@@ -36,7 +39,7 @@ export function initChat({ gm = false } = {}) {
 
   const list = el('div', { class: 'chat-log', 'aria-live': 'polite' });
   const input = el('input', {
-    type: 'text', maxlength: 1000, placeholder: 'Message, or /roll 1d20+3',
+    type: 'text', maxlength: 1000, placeholder: 'Message, /roll 1d20+3 or /gmroll 1d20',
     'aria-label': 'Chat message',
   });
   const badge = el('span', { class: 'chat-unread', hidden: true });
@@ -49,7 +52,8 @@ export function initChat({ gm = false } = {}) {
   const box = el('section', { class: 'chat-box' },
     el('div', { class: 'chat-head' },
       el('strong', {}, 'Chat'),
-      el('span', { class: 'sub' }, '/roll 3d6 · /roll 1d20+5 stealth'),
+      el('span', { class: 'sub', title: '/roll 3d6, /roll 3d4+4, /roll 1d20-1 stealth. /gmroll rolls where only the GM sees it.' },
+        '/roll 1d20+5 stealth · /gmroll'),
       el('span', { class: 'grow' }),
       clearBtn,
       el('button', { class: 'link', title: 'Fold the chat away', onclick: () => setOpen(false) }, '▾')),
@@ -97,12 +101,15 @@ export function initChat({ gm = false } = {}) {
 
   function row(msg) {
     const mine = me && msg.author_id === me.id;
-    const who = el('span', { class: msg.role === 'gm' ? 'who gm' : 'who' }, msg.author);
+    const who = el('span', { class: msg.role === 'gm' ? 'who gm' : 'who' },
+      msg.character ? [msg.character, el('span', { class: 'player' }, ` (${msg.author})`)] : msg.author);
     const when = el('time', { title: new Date(msg.time * 1000).toLocaleString() }, timeOf(msg));
     if (msg.kind === 'roll') {
       const r = msg.roll;
-      return el('div', { class: mine ? 'chat-msg mine is-roll' : 'chat-msg is-roll', 'data-id': msg.id },
-        el('div', { class: 'line' }, who, ' rolled ', el('span', { class: 'expr' }, r.expr),
+      const cls = ['chat-msg', 'is-roll', mine && 'mine', msg.secret && 'secret'].filter(Boolean).join(' ');
+      return el('div', { class: cls, 'data-id': msg.id },
+        el('div', { class: 'line' }, msg.secret && el('span', { title: 'Only the GM and the roller see this' }, '🔒 '),
+          who, msg.secret ? ' rolled secretly ' : ' rolled ', el('span', { class: 'expr' }, r.expr),
           r.label && el('span', { class: 'label' }, ` (${r.label})`), when),
         rollBody(r));
     }
@@ -135,7 +142,7 @@ export function initChat({ gm = false } = {}) {
     const text = input.value.trim();
     if (!text) return;
     try {
-      const msg = await api('POST', '/api/play/chat', { text });
+      const msg = await api('POST', '/api/play/chat', { text, sheet: sheet() });
       sent.push(text);
       if (sent.length > 50) sent.shift();
       sentPos = sent.length;
